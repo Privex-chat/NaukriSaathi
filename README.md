@@ -12,6 +12,8 @@
 
 **WhatsApp-native hyperlocal labour marketplace for India.** Workers register free via WhatsApp; employers search free by default (a ₹20 = 2000 paise Razorpay paywall stays wired and can be re-enabled with `PAYMENT_ENABLED=true`). The entire system runs inside WhatsApp — no app downloads, no website logins.
 
+👉 **Try it now:** Send a message to [+91 79017 51943](https://wa.me/917901751943) on WhatsApp.
+
 ## Why WhatsApp?
 
 Most of India's informal workforce — plumbers, maids, cooks, drivers,
