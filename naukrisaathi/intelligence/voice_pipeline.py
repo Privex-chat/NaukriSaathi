@@ -1,0 +1,92 @@
+"""
+Voice note processing pipeline.
+Primary: Groq Whisper Large V3 (fast, free tier).
+Fallback: Local OpenAI Whisper small model (loads only if Groq fails).
+
+Language detection: we do NOT force language="hi" because:
+  - Users may speak in English, Punjabi, Marathi, or mixed Hinglish
+  - Forcing Hindi causes mis-transcription of English words and place names
+    (e.g. "Sector 47 Chandigarh" gets transcribed as "सेक्टर 47 चंडीगल")
+  - Whisper Large V3 auto-detection is very accurate for Indian languages
+  - The entity extractor downstream normalizes everything to English anyway
+"""
+
+import tempfile
+from pathlib import Path
+from integrations import groq_client
+from utils.logger import get_logger, log_info, log_error, log_warning
+
+logger = get_logger("intelligence.voice")
+
+_local_whisper_model = None
+
+
+def _load_local_whisper():
+    """Lazy-load local Whisper model as fallback."""
+    global _local_whisper_model
+    if _local_whisper_model is None:
+        log_info(logger, "Loading local Whisper model (fallback)...")
+        import whisper
+        _local_whisper_model = whisper.load_model("small")
+        log_info(logger, "Local Whisper model loaded")
+    return _local_whisper_model
+
+
+async def transcribe(audio_bytes: bytes, language: str | None = None) -> str:
+    """
+    Transcribe audio bytes to text.
+
+    ``language`` is intentionally None by default so Whisper auto-detects
+    the language. This gives far better results for mixed-language voice
+    notes (e.g. "plumber chahiye Sector 47 Chandigarh") because Whisper
+    won't force all tokens through Hindi decoding.
+
+    Pass an explicit BCP-47 code (e.g. "hi", "pa", "mr", "en") only when
+    you know the language with certainty.
+
+    Tries Groq Whisper first, falls back to local Whisper.
+    Returns transcribed text or empty string on total failure.
+    """
+    if not audio_bytes:
+        log_warning(logger, "Empty audio bytes received")
+        return ""
+
+    # Primary: Groq Whisper API (auto-detect language)
+    try:
+        text = await groq_client.transcribe_audio(
+            audio_bytes=audio_bytes,
+            filename="voice_note.ogg",
+            language=language,   # None = auto-detect
+        )
+        if text:
+            log_info(logger, "Transcription via Groq success", text_len=len(text))
+            return text
+    except Exception as e:
+        log_warning(logger, "Groq transcription failed, trying local Whisper",
+                    error=str(e))
+
+    # Fallback: Local Whisper (also auto-detect when language is None)
+    try:
+        model = _load_local_whisper()
+        with tempfile.NamedTemporaryFile(suffix=".ogg", delete=False) as f:
+            f.write(audio_bytes)
+            tmp_path = f.name
+
+        kwargs = {"task": "transcribe"}
+        if language:
+            kwargs["language"] = language
+        # When language is None, local Whisper auto-detects too.
+
+        result = model.transcribe(tmp_path, **kwargs)
+        Path(tmp_path).unlink(missing_ok=True)
+
+        text = result.get("text", "").strip()
+        log_info(logger, "Transcription via local Whisper success", text_len=len(text))
+        return text
+    except Exception as e:
+        log_error(logger, "Local Whisper transcription also failed", error=str(e))
+        try:
+            Path(tmp_path).unlink(missing_ok=True)
+        except Exception:
+            pass
+        return ""

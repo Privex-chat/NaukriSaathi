@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}Messages — NaukriSaathi Admin{% endblock %}
+{% block content %}
+<style>
+    .wa-wrap {
+        background: #efeae2;
+        border-radius: 10px;
+        padding: 16px;
+        max-height: 72vh;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+    }
+    .wa-row { display: flex; margin: 2px 0; }
+    .wa-row.wa-row-in { justify-content: flex-start; }
+    .wa-row.wa-row-out { justify-content: flex-end; }
+    .wa-bubble {
+        max-width: 65%;
+        padding: 6px 9px;
+        border-radius: 7.5px;
+        box-shadow: 0 1px 0.5px rgba(0,0,0,0.13);
+        position: relative;
+    }
+    .wa-bubble.wa-in  { background: #ffffff; border-top-left-radius: 2px; }
+    .wa-bubble.wa-out { background: #d9fdd3; border-top-right-radius: 2px; }
+    .wa-sender {
+        font-size: 11px;
+        font-weight: 700;
+        margin-bottom: 2px;
+        color: #667781;
+    }
+    .wa-bubble.wa-out .wa-sender { color: #4a8a3f; }
+    .wa-text {
+        font-size: 14px;
+        line-height: 19px;
+        color: #111b21;
+        white-space: pre-wrap;
+        word-break: break-word;
+    }
+    .wa-meta {
+        display: flex;
+        justify-content: flex-end;
+        margin-top: 2px;
+        font-size: 11px;
+        color: #667781;
+    }
+</style>
+
+<div class="page-header">
+    <div>
+        <h1>Message History</h1>
+        <div class="subtitle">
+            {% if phone %}****{{ phone[-4:] if phone|length >= 4 else phone }} — last {{ messages|length }} message(s){% else %}Enter a phone number{% endif %}
+        </div>
+    </div>
+    <a href="/admin/conversations" class="btn btn-outline btn-sm">← Conversations</a>
+</div>
+
+<div class="filters">
+    <form method="get" action="/admin/messages" style="display:flex;gap:8px;align-items:center;">
+        <input type="text" name="phone" placeholder="91XXXXXXXXXX" value="{{ phone or '' }}"
+               style="font-family:monospace;">
+        <button type="submit" class="btn btn-green btn-sm">Load</button>
+    </form>
+</div>
+
+<div class="card">
+    {% if messages %}
+    <div class="wa-wrap" id="waWrap">
+        {% for m in messages %}
+        {% set is_out = m.direction == 'out' %}
+        {% set content = m.content or '' %}
+        {% if m.msg_type == 'audio' %}
+            {% set body = '🎤 ' ~ (content[8:] if content.startswith('[voice] ') else (content or 'Voice note')) %}
+        {% elif m.msg_type == 'image' %}
+            {% set body = '📷 Photo' %}
+        {% else %}
+            {% set body = content or '—' %}
+        {% endif %}
+        <div class="wa-row {{ 'wa-row-in' if is_out else 'wa-row-out' }}">
+            <div class="wa-bubble {{ 'wa-in' if is_out else 'wa-out' }}">
+                <div class="wa-sender">{{ 'NaukriSaathi' if is_out else 'User' }}</div>
+                <div class="wa-text">{{ body }}</div>
+                <div class="wa-meta">{{ m.created_at[11:16] if m.created_at else '' }}</div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    {% elif phone %}
+    <div class="empty-state">No logged messages for this number (logging started with migration 007).</div>
+    {% else %}
+    <div class="empty-state">Enter a phone number above, or use the History link on the Conversations page.</div>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    var waWrap = document.getElementById('waWrap');
+    if (waWrap) { waWrap.scrollTop = waWrap.scrollHeight; }
+</script>
+{% endblock %}

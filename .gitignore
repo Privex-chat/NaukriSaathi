@@ -1,0 +1,23 @@
+.env
+.env.development
+.env.production
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+.DS_Store
+model_cache/
+*.log
+temp_audio/
+old.env.development
+*.csv
+_data_
+
+# Full skill taxonomy — separately licensed data asset.
+# Public repo ships only the demo taxonomy embedded in skills_taxonomy.py.
+/data/skill_taxonomy.json

@@ -1,0 +1,148 @@
+# NaukriSaathi — application stack
+#
+# Prerequisites:
+#   1. Copy .env.example → .env and fill in all values.
+#   2. Ensure Evolution API is running (evolution-api/docker-compose.yaml).
+#
+# Usage:
+#   docker compose up -d          # start
+#   docker compose logs -f        # tail logs
+#   docker compose down           # stop (volumes kept)
+#   docker compose down -v        # stop + wipe model cache
+
+services:
+  naukrisaathi:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: naukrisaathi_app
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+
+    # Loads all variables from .env.  Any key that also appears under
+    # `environment` below will be OVERRIDDEN by the explicit value.
+    env_file:
+      - .env
+
+    environment:
+      # Hard-pin the environment so the wrong .env can't flip this.
+      APP_ENV: production
+      # Point to the Evolution API container by its service name when
+      # both compose files share the same Docker network (see networks
+      # section below).  Override in .env if running Evolution elsewhere.
+      EVOLUTION_API_URL: http://evolution_api:8080
+
+    volumes:
+      # Persist the MiniLM model weights across container restarts so
+      # the ~120 MB download only happens on first boot.
+      - model_cache:/app/model_cache
+      # Optional: bind-mount a local geo cache so Nominatim results
+      # survive image rebuilds.
+      - ./data:/app/data
+
+    # Memory: the sentence-transformers model (MiniLM-L12-v2) uses ~450-500 MB.
+    # With Python + deps, baseline is ~600 MB. Reserve 1 GB, hard-limit at 2.5 GB
+    # to accommodate the Whisper fallback (~1.2 GB extra) during Groq outages.
+    deploy:
+      resources:
+        reservations:
+          memory: 1g
+        limits:
+          memory: 2.5g
+
+    # Health check hits the / endpoint.  The app is considered healthy
+    # once it returns 200, which happens after the lifespan startup
+    # (Supabase init, model load if EMBEDDING_LOAD_MODE=startup, etc.).
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:8000/')"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s   # model download can take ~40 s on first boot
+
+    networks:
+      - naukrisaathi_net
+      # Attach to the Evolution API network so we can reach
+      # evolution_api by container name.  The network name must match
+      # what evolution-api/docker-compose.yaml creates (default:
+      # <folder>_default, so evolution-api_default).
+      - evolution_api_net
+
+  # ── Optional: run scripts as one-off tasks ──────────────────
+  # Examples:
+  #   docker compose run --rm worker-notify
+  #   docker compose run --rm worker-followup
+  #   docker compose run --rm seed
+  worker-notify:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: naukrisaathi_notify
+    env_file:
+      - .env
+    environment:
+      APP_ENV: production
+      EVOLUTION_API_URL: http://evolution_api:8080
+    volumes:
+      - model_cache:/app/model_cache
+      - ./data:/app/data
+    command: ["python", "-m", "scripts.notify_workers"]
+    profiles: ["scripts"]
+    networks:
+      - naukrisaathi_net
+      - evolution_api_net
+
+  worker-followup:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: naukrisaathi_followup
+    env_file:
+      - .env
+    environment:
+      APP_ENV: production
+      EVOLUTION_API_URL: http://evolution_api:8080
+    volumes:
+      - model_cache:/app/model_cache
+      - ./data:/app/data
+    command: ["python", "-m", "scripts.send_followups"]
+    profiles: ["scripts"]
+    networks:
+      - naukrisaathi_net
+      - evolution_api_net
+
+  seed:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: naukrisaathi_seed
+    env_file:
+      - .env
+    environment:
+      APP_ENV: production
+    volumes:
+      - model_cache:/app/model_cache
+      - ./data:/app/data
+    command: ["python", "-m", "scripts.seed_workers"]
+    profiles: ["scripts"]
+    networks:
+      - naukrisaathi_net
+
+volumes:
+  model_cache:
+    # Named volume so Docker manages it; survives `docker compose down`.
+    # To clear the model cache: docker volume rm naukrisaathi_model_cache
+
+networks:
+  naukrisaathi_net:
+    driver: bridge
+
+  # Must match the network that evolution-api/docker-compose.yaml
+  # creates.  Docker Compose names networks as <project>_<name>.
+  # evolution-api/docker-compose.yaml has no explicit network defined,
+  # so Docker creates one named after the folder: "evolution-api_default".
+  evolution_api_net:
+    external: true
+    name: evolution-api_default

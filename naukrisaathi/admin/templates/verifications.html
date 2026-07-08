@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Verifications — NaukriSaathi Admin{% endblock %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>🛡 Verification Queue</h1>
+        <div class="subtitle">{{ pending|length }} worker(s) awaiting ID review</div>
+    </div>
+</div>
+
+{% if message %}
+<div class="card" style="border-left: 4px solid var(--accent);">{{ message }}</div>
+{% endif %}
+
+{% if not pending %}
+<div class="card"><div class="empty-state">No pending verifications. 🎉</div></div>
+{% endif %}
+
+{% for w in pending %}
+<div class="card">
+    <div style="display: flex; gap: 20px; flex-wrap: wrap;">
+        <div style="flex-shrink: 0;">
+            {% if w.id_url %}
+            <a href="{{ w.id_url }}" target="_blank">
+                <img src="{{ w.id_url }}" alt="ID document"
+                     style="max-width: 280px; max-height: 200px; border-radius: 8px; border: 1px solid var(--border);">
+            </a>
+            <div class="text-sm text-muted mt-1">Click to open full size (signed URL, 1h)</div>
+            {% else %}
+            <div class="badge badge-red">ID image unavailable</div>
+            {% endif %}
+        </div>
+        <div style="flex: 1; min-width: 220px;">
+            <table>
+                <tr><td class="text-muted">Name</td><td><strong>{{ w.name }}</strong></td></tr>
+                <tr><td class="text-muted">Phone</td><td style="font-family: monospace;">{{ w.phone }}</td></tr>
+                <tr><td class="text-muted">Skill</td><td>{{ w.canonical_skill }}</td></tr>
+                <tr><td class="text-muted">Location</td><td>{{ w.area }}, {{ w.city }}</td></tr>
+                <tr><td class="text-muted">Gender (self-reported)</td><td>{{ w.gender or "unknown" }}</td></tr>
+            </table>
+            <form method="post" action="/admin/verifications/decide" class="mt-4"
+                  style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                <input type="hidden" name="phone" value="{{ w.phone }}">
+                <select name="gender">
+                    <option value="">Gender from ID (optional)</option>
+                    <option value="male" {% if w.gender == 'male' %}selected{% endif %}>Male</option>
+                    <option value="female" {% if w.gender == 'female' %}selected{% endif %}>Female</option>
+                </select>
+                <button class="btn btn-green" type="submit" name="decision" value="approve">✅ Approve</button>
+                <button class="btn btn-red" type="submit" name="decision" value="reject">❌ Reject</button>
+            </form>
+        </div>
+    </div>
+</div>
+{% endfor %}
+{% endblock %}

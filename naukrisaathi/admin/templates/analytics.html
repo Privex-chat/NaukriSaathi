@@ -1,0 +1,490 @@
+{% extends "base.html" %}
+{% block title %}Analytics — NaukriSaathi Admin{% endblock %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Analytics</h1>
+        <div class="subtitle">Funnel analysis & event tracking</div>
+    </div>
+    <div class="filters">
+        <a href="/admin/analytics?days=1" class="btn {% if days == 1 %}btn-green{% else %}btn-outline{% endif %} btn-sm">24h</a>
+        <a href="/admin/analytics?days=7" class="btn {% if days == 7 %}btn-green{% else %}btn-outline{% endif %} btn-sm">7d</a>
+        <a href="/admin/analytics?days=30" class="btn {% if days == 30 %}btn-green{% else %}btn-outline{% endif %} btn-sm">30d</a>
+    </div>
+</div>
+
+<!-- ─── Funnel ─── -->
+<div class="card">
+    <div class="card-title">Conversion Funnel (Last {{ days }} day{{ 's' if days > 1 }})</div>
+    {% if funnel and funnel.first_message > 0 %}
+    {% set max_val = [funnel.first_message, 1] | max %}
+    <div class="funnel">
+        {% set steps = [
+            ("First Message", funnel.first_message, "#2563eb", ""),
+            ("Language Selected", funnel.language_selected, "#3b82f6", funnel.first_message),
+            ("Worker Intent", funnel.intent_worker, "#16a34a", funnel.language_selected),
+            ("Worker Completed", funnel.worker_completed, "#15803d", funnel.intent_worker),
+            ("Employer Intent", funnel.intent_employer, "#f59e0b", funnel.language_selected),
+            ("Payment Link Sent", funnel.employer_payment_sent, "#ea580c", funnel.intent_employer),
+            ("Payment Completed", funnel.employer_paid, "#dc2626", funnel.employer_payment_sent),
+            ("Results Sent", funnel.employer_results, "#9333ea", funnel.employer_paid),
+        ] %}
+        {% for label, count, color, prev in steps %}
+        <div class="funnel-step">
+            <div class="funnel-label">{{ label }}</div>
+            <div class="funnel-count">{{ count }}</div>
+            <div class="funnel-bar-wrap">
+                <div class="funnel-bar" style="width: {{ (count / max_val * 100) | round(1) }}%; background: {{ color }}; min-width: {% if count > 0 %}30px{% else %}0{% endif %};">
+                    {% if count > 0 %}<span>{{ count }}</span>{% endif %}
+                </div>
+            </div>
+            {% if prev is number and prev > 0 %}
+            <div class="text-sm text-muted" style="width:50px; flex-shrink:0;">{{ "%.0f"|format(count / prev * 100) }}%</div>
+            {% else %}
+            <div style="width:50px; flex-shrink:0;"></div>
+            {% endif %}
+        </div>
+        {% endfor %}
+    </div>
+
+    <div class="mt-4" style="display:flex; gap:24px; flex-wrap:wrap;">
+        <div class="text-sm">
+            <span class="badge badge-yellow">{{ funnel.no_workers_found }}</span> searches found no workers
+        </div>
+        <div class="text-sm">
+            <span class="badge badge-blue">{{ funnel.resets }}</span> users hit RESET
+        </div>
+        <div class="text-sm">
+            <span class="badge badge-gray">{{ funnel.voice_notes }}</span> voice notes received
+        </div>
+        <div class="text-sm">
+            <span class="badge badge-green">{{ funnel.returning_users }}</span> returning users
+        </div>
+    </div>
+
+    {% if funnel.first_message > 0 %}
+    <div class="mt-4 card" style="background:#f9fafb; border:1px solid var(--border); padding:16px;">
+        <div class="card-title" style="margin-bottom:8px;">Key Metrics</div>
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px,1fr)); gap:12px;">
+            <div>
+                <div class="text-muted text-sm">Worker Registration Rate</div>
+                <div style="font-size:20px; font-weight:700; color:var(--accent);">
+                    {{ "%.0f"|format(funnel.worker_completed / [funnel.intent_worker, 1]|max * 100) }}%
+                </div>
+                <div class="text-sm text-muted">of workers who started → completed</div>
+            </div>
+            <div>
+                <div class="text-muted text-sm">Search → Payment Rate</div>
+                <div style="font-size:20px; font-weight:700; color:var(--accent);">
+                    {{ "%.0f"|format(funnel.employer_paid / [funnel.employer_payment_sent, 1]|max * 100) }}%
+                </div>
+                <div class="text-sm text-muted">of employers who got link → paid</div>
+            </div>
+            <div>
+                <div class="text-muted text-sm">No-Match Rate</div>
+                <div style="font-size:20px; font-weight:700; color:{% if funnel.no_workers_found > funnel.employer_results %}var(--red){% else %}var(--accent){% endif %};">
+                    {{ "%.0f"|format(funnel.no_workers_found / [funnel.intent_employer, 1]|max * 100) }}%
+                </div>
+                <div class="text-sm text-muted">of searches → no workers found</div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+    {% else %}
+    <div class="empty-state">No events tracked yet. Data will appear once users interact with the bot and the analytics module is active.</div>
+    {% endif %}
+</div>
+
+<div class="grid-2">
+    <!-- ─── 30-Day Trend ─── -->
+    <div class="card">
+        <div class="card-title">30-Day Trend</div>
+        <div class="chart-container">
+            <canvas id="trendChart"></canvas>
+        </div>
+    </div>
+
+    <!-- ─── Revenue Chart ─── -->
+    <div class="card">
+        <div class="card-title">Daily Revenue (₹)</div>
+        <div class="chart-container">
+            <canvas id="revenueChart"></canvas>
+        </div>
+    </div>
+</div>
+
+<div class="grid-2">
+    <!-- ─── Skill Distribution ─── -->
+    <div class="card">
+        <div class="card-title">Workers by Skill</div>
+        {% if skill_dist %}
+        <div class="chart-container" style="height:300px;">
+            <canvas id="skillChart"></canvas>
+        </div>
+        {% else %}
+        <div class="empty-state">No workers</div>
+        {% endif %}
+    </div>
+
+    <!-- ─── City Distribution ─── -->
+    <div class="card">
+        <div class="card-title">Workers by City</div>
+        {% if city_dist %}
+        <div class="chart-container" style="height:300px;">
+            <canvas id="cityChart"></canvas>
+        </div>
+        {% else %}
+        <div class="empty-state">No workers</div>
+        {% endif %}
+    </div>
+</div>
+
+<!-- ─── Supply vs Demand ─── -->
+{% if top_searched and skill_dist %}
+<div class="card">
+    <div class="card-title">Supply vs Demand — Are you missing workers?</div>
+    <table>
+        <thead><tr><th>Skill</th><th class="text-right">Times Searched</th><th class="text-right">Workers Available</th><th class="text-right">Gap</th><th>Status</th></tr></thead>
+        <tbody>
+        {% for s in top_searched %}
+        {% set worker_count = 0 %}
+        {% for sd in skill_dist %}{% if sd.skill == s.skill %}{% set worker_count = sd.active %}{% endif %}{% endfor %}
+        <tr>
+            <td>{{ s.skill | replace("_", " ") | title }}</td>
+            <td class="text-right">{{ s.searches }}</td>
+            <td class="text-right">{{ worker_count }}</td>
+            <td class="text-right">{{ worker_count - s.searches }}</td>
+            <td>
+                {% if worker_count == 0 %}<span class="badge badge-red">No Supply</span>
+                {% elif worker_count < s.searches %}<span class="badge badge-yellow">Low Supply</span>
+                {% else %}<span class="badge badge-green">OK</span>{% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endif %}
+
+<!-- ─── Taxonomy Growth + Safety Signals ─── -->
+<div class="grid-3">
+
+    <!-- Top Unmatched Terms -->
+    <div class="card">
+        <div class="card-title">Unmatched Terms (7d+)</div>
+        <p class="text-sm text-muted mb-2">Queries the taxonomy couldn't resolve — add the real ones as aliases/skills.</p>
+        {% if unmatched_terms %}
+        <table>
+            <thead><tr><th>Term</th><th class="text-right">Hits</th><th>From</th></tr></thead>
+            <tbody>
+            {% for t in unmatched_terms %}
+            <tr>
+                <td style="max-width:180px; overflow:hidden; text-overflow:ellipsis;">{{ t.term }}</td>
+                <td class="text-right"><strong>{{ t.count }}</strong></td>
+                <td class="text-sm text-muted">{{ t.source }}</td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <div class="empty-state" style="padding:20px;">No unresolved terms. Taxonomy is keeping up.</div>
+        {% endif %}
+    </div>
+
+    <!-- Zero-Result Searches -->
+    <div class="card">
+        <div class="card-title">Zero-Result Searches (7d+)</div>
+        <p class="text-sm text-muted mb-2">Demand with no supply — recruit workers here first.</p>
+        {% if zero_result_searches %}
+        <table>
+            <thead><tr><th>Skill</th><th>City</th><th class="text-right">Misses</th></tr></thead>
+            <tbody>
+            {% for z in zero_result_searches %}
+            <tr>
+                <td>{{ z.skill | replace("_", " ") | title }}</td>
+                <td>{{ z.city }}</td>
+                <td class="text-right"><strong>{{ z.count }}</strong></td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <div class="empty-state" style="padding:20px;">No zero-result searches.</div>
+        {% endif %}
+    </div>
+
+    <!-- Reported Employers -->
+    <div class="card">
+        <div class="card-title">Reported Employers (30d)</div>
+        <p class="text-sm text-muted mb-2">3+ distinct workers reporting = auto-blocked from searching.</p>
+        {% if reported_employers %}
+        <table>
+            <thead><tr><th>Employer</th><th class="text-right">Reports</th><th class="text-right">Workers</th><th>Status</th></tr></thead>
+            <tbody>
+            {% for r in reported_employers %}
+            <tr>
+                <td style="font-family:monospace; font-size:12px;">****{{ r.employer_phone[-4:] }}</td>
+                <td class="text-right">{{ r.reports }}</td>
+                <td class="text-right">{{ r.unique_workers }}</td>
+                <td>
+                    {% if r.blocked %}<span class="badge badge-red">Blocked</span>
+                    {% else %}<span class="badge badge-yellow">Watch</span>{% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <div class="empty-state" style="padding:20px;">No employer reports. 👍</div>
+        {% endif %}
+    </div>
+
+</div>
+
+<!-- ─── Worker Lead Digest / Follow-Up / Profile Health (Phase 3) ─── -->
+<div class="grid-3">
+
+    <!-- Worker Lead Daily Digest -->
+    <div class="card">
+        <div class="card-title">Worker Lead Digest (Last {{ days }}d)</div>
+        {% if lead_stats and lead_stats.total > 0 %}
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px;">
+            <div>
+                <div class="text-muted text-sm">Leads delivered</div>
+                <div style="font-size:24px; font-weight:800; color:var(--accent);">{{ lead_stats.total }}</div>
+            </div>
+            <div>
+                <div class="text-muted text-sm">Unique workers</div>
+                <div style="font-size:24px; font-weight:800; color:var(--blue);">{{ lead_stats.unique_workers }}</div>
+            </div>
+        </div>
+        <div class="mt-4" style="display:flex; gap:6px; flex-wrap:wrap;">
+            <span class="badge badge-blue">{{ lead_stats.delivered }} pending</span>
+            <span class="badge badge-green">{{ lead_stats.notified }} notified</span>
+            {% if lead_stats.failed > 0 %}
+            <span class="badge badge-red">{{ lead_stats.failed }} failed</span>
+            {% endif %}
+        </div>
+        {% if lead_stats.total > 0 %}
+        <div class="text-sm text-muted mt-2">
+            Notify rate:
+            <strong>{{ "%.0f"|format(lead_stats.notified / lead_stats.total * 100) }}%</strong>
+        </div>
+        {% endif %}
+        {% else %}
+        <div class="empty-state" style="padding:20px;">
+            No leads yet. Data appears after the first delivered search.
+        </div>
+        {% endif %}
+    </div>
+
+    <!-- Employer 24h Follow-Up Outcomes -->
+    <div class="card">
+        <div class="card-title">Follow-Up Outcomes (30d)</div>
+        {% if followup_stats and followup_stats.total > 0 %}
+        <div style="display:grid; gap:8px;">
+            {% set positive_pct = (followup_stats.positive / followup_stats.total * 100) if followup_stats.total > 0 else 0 %}
+            {% set retry_pct = (followup_stats.retry / followup_stats.total * 100) if followup_stats.total > 0 else 0 %}
+
+            <div>
+                <div style="display:flex; justify-content:space-between; font-size:12px;">
+                    <span>Found a worker ✅</span>
+                    <strong>{{ followup_stats.positive }} ({{ "%.0f"|format(positive_pct) }}%)</strong>
+                </div>
+                <div class="funnel-bar-wrap" style="height:8px; margin-top:4px;">
+                    <div class="funnel-bar" style="width:{{ positive_pct }}%; background:#16a34a; height:100%;"></div>
+                </div>
+            </div>
+
+            <div>
+                <div style="display:flex; justify-content:space-between; font-size:12px;">
+                    <span>Retry requested 🔄</span>
+                    <strong>{{ followup_stats.retry }} ({{ "%.0f"|format(retry_pct) }}%)</strong>
+                </div>
+                <div class="funnel-bar-wrap" style="height:8px; margin-top:4px;">
+                    <div class="funnel-bar" style="width:{{ retry_pct }}%; background:#f59e0b; height:100%;"></div>
+                </div>
+            </div>
+
+            <div>
+                <div style="display:flex; justify-content:space-between; font-size:12px;">
+                    <span>Asked, no reply ⏳</span>
+                    <strong>{{ followup_stats.asked }}</strong>
+                </div>
+            </div>
+
+            {% if followup_stats.pending_notify > 0 %}
+            <div>
+                <div style="display:flex; justify-content:space-between; font-size:12px;">
+                    <span>Notify-me pending 🔔</span>
+                    <strong>{{ followup_stats.pending_notify }}</strong>
+                </div>
+            </div>
+            {% endif %}
+        </div>
+        <div class="text-sm text-muted mt-4">
+            Total follow-ups: <strong>{{ followup_stats.total }}</strong>
+        </div>
+        {% else %}
+        <div class="empty-state" style="padding:20px;">
+            No follow-ups yet. Run <code>scripts/send_followups.py</code> hourly.
+        </div>
+        {% endif %}
+    </div>
+
+    <!-- Profile Health Distribution -->
+    <div class="card">
+        <div class="card-title">Profile Health</div>
+        {% if profile_health and profile_health.total > 0 %}
+        {% set ph = profile_health %}
+        <div class="text-muted text-sm">Avg score</div>
+        <div style="font-size:28px; font-weight:800; color:
+            {% if ph.average_score >= 70 %}var(--accent)
+            {% elif ph.average_score >= 50 %}var(--yellow)
+            {% else %}var(--red){% endif %};">
+            {{ ph.average_score }}<span style="font-size:14px; color:var(--text-muted);">/100</span>
+        </div>
+
+        <div class="mt-4" style="display:grid; gap:6px;">
+            {% set bands = [
+                ('Excellent', '≥85', ph.bands.excellent, '#16a34a'),
+                ('Good',      '65–84', ph.bands.good,      '#3b82f6'),
+                ('Fair',      '40–64', ph.bands.fair,      '#f59e0b'),
+                ('Poor',      '<40',   ph.bands.poor,      '#dc2626'),
+            ] %}
+            {% for label, range_label, count, color in bands %}
+            {% set pct = (count / ph.total * 100) if ph.total > 0 else 0 %}
+            <div>
+                <div style="display:flex; justify-content:space-between; font-size:11px;">
+                    <span>{{ label }} <span class="text-muted">({{ range_label }})</span></span>
+                    <strong>{{ count }}</strong>
+                </div>
+                <div class="funnel-bar-wrap" style="height:6px; margin-top:3px;">
+                    <div class="funnel-bar" style="width:{{ pct }}%; background:{{ color }}; height:100%;"></div>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+
+        <div class="text-sm text-muted mt-4">
+            {{ ph.total }} active workers scored
+        </div>
+        {% else %}
+        <div class="empty-state" style="padding:20px;">No active workers to score.</div>
+        {% endif %}
+    </div>
+
+</div>
+
+
+<!-- ─── Live Event Feed ─── -->
+<div class="card">
+    <div class="card-title">Recent Events</div>
+    <div class="event-feed">
+        {% for e in recent_events[:60] %}
+        <div class="event-row">
+            <div class="event-time">{{ e.created_at[11:16] if e.created_at else '' }}</div>
+            <div class="event-phone">****{{ e.phone[-4:] if e.phone and e.phone|length >= 4 else '????' }}</div>
+            <div class="event-type">
+                {% if 'completed' in (e.event_type or '') %}<span class="badge badge-green">{{ e.event_type }}</span>
+                {% elif 'payment' in (e.event_type or '') %}<span class="badge badge-blue">{{ e.event_type }}</span>
+                {% elif 'error' in (e.event_type or '') %}<span class="badge badge-red">{{ e.event_type }}</span>
+                {% elif 'no_workers' in (e.event_type or '') %}<span class="badge badge-yellow">{{ e.event_type }}</span>
+                {% else %}<span class="badge badge-gray">{{ e.event_type }}</span>{% endif %}
+            </div>
+            <div class="text-sm text-muted" style="flex:1;">
+                {% if e.event_data and e.event_data != '{}' %}
+                {{ e.event_data if e.event_data is string else e.event_data | tojson }}
+                {% endif %}
+            </div>
+        </div>
+        {% endfor %}
+        {% if not recent_events %}
+        <div class="empty-state">No events yet. Events are logged automatically when users interact with the bot.</div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const dailyData = {{ daily_stats_json | safe }};
+
+if (dailyData.length > 0) {
+    // Trend chart
+    new Chart(document.getElementById('trendChart').getContext('2d'), {
+        type: 'line',
+        data: {
+            labels: dailyData.map(d => d.date.slice(5)),
+            datasets: [
+                { label: 'New Users', data: dailyData.map(d => d.new_users), borderColor: '#2563eb', backgroundColor: 'rgba(37,99,235,0.1)', fill: true, tension: 0.3, pointRadius: 2 },
+                { label: 'Workers', data: dailyData.map(d => d.workers), borderColor: '#16a34a', backgroundColor: 'transparent', tension: 0.3, pointRadius: 2 },
+                { label: 'Searches', data: dailyData.map(d => d.searches), borderColor: '#f59e0b', backgroundColor: 'transparent', tension: 0.3, pointRadius: 2 },
+            ]
+        },
+        options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } },
+            scales: { x: { grid: { display: false }, ticks: { font: { size: 10 } } }, y: { beginAtZero: true, ticks: { stepSize: 1, font: { size: 10 } } } }
+        }
+    });
+
+    // Revenue chart
+    new Chart(document.getElementById('revenueChart').getContext('2d'), {
+        type: 'bar',
+        data: {
+            labels: dailyData.map(d => d.date.slice(5)),
+            datasets: [{
+                label: 'Revenue (₹)',
+                data: dailyData.map(d => d.revenue / 100),
+                backgroundColor: 'rgba(22,163,74,0.6)',
+                borderRadius: 4,
+            }]
+        },
+        options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: { legend: { display: false } },
+            scales: { x: { grid: { display: false }, ticks: { font: { size: 10 } } }, y: { beginAtZero: true, ticks: { font: { size: 10 }, callback: v => '₹' + v } } }
+        }
+    });
+}
+
+// Skill distribution donut
+{% if skill_dist %}
+const skillData = {{ skill_dist | tojson | safe }};
+if (skillData.length > 0) {
+    const colors = ['#16a34a','#2563eb','#f59e0b','#dc2626','#9333ea','#06b6d4','#ec4899','#84cc16','#f97316','#6366f1'];
+    new Chart(document.getElementById('skillChart').getContext('2d'), {
+        type: 'doughnut',
+        data: {
+            labels: skillData.map(s => s.skill.replace(/_/g,' ')),
+            datasets: [{ data: skillData.map(s => s.active), backgroundColor: colors.slice(0, skillData.length) }]
+        },
+        options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: { legend: { position: 'right', labels: { boxWidth: 10, font: { size: 11 }, padding: 8 } } }
+        }
+    });
+}
+{% endif %}
+
+// City distribution donut
+{% if city_dist %}
+const cityData = {{ city_dist | tojson | safe }};
+if (cityData.length > 0) {
+    const colors2 = ['#2563eb','#16a34a','#f59e0b','#dc2626','#9333ea','#06b6d4','#ec4899','#84cc16'];
+    new Chart(document.getElementById('cityChart').getContext('2d'), {
+        type: 'doughnut',
+        data: {
+            labels: cityData.map(c => c.city),
+            datasets: [{ data: cityData.map(c => c.active), backgroundColor: colors2.slice(0, cityData.length) }]
+        },
+        options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: { legend: { position: 'right', labels: { boxWidth: 10, font: { size: 11 }, padding: 8 } } }
+        }
+    });
+}
+{% endif %}
+</script>
+{% endblock %}

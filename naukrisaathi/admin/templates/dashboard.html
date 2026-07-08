@@ -1,0 +1,216 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — NaukriSaathi Admin{% endblock %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Dashboard</h1>
+        <div class="subtitle">Overview of your marketplace</div>
+    </div>
+</div>
+
+<!-- ─── KPI Cards ─── -->
+<div class="stats-grid">
+    <div class="stat-card">
+        <div class="value">{{ total_workers }}</div>
+        <div class="label">Total Workers</div>
+    </div>
+    <div class="stat-card">
+        <div class="value">{{ active_workers }}</div>
+        <div class="label">Active Workers</div>
+    </div>
+    <div class="stat-card">
+        <div class="value">{{ today_stats.total_searches_today }}</div>
+        <div class="label">Searches Today</div>
+    </div>
+    <div class="stat-card">
+        <div class="value">{{ today_stats.paid_searches_today }}</div>
+        <div class="label">Paid Today</div>
+    </div>
+    <div class="stat-card">
+        <div class="value">₹{{ "%.0f"|format(today_stats.revenue_today_paise / 100) }}</div>
+        <div class="label">Revenue Today</div>
+    </div>
+    <div class="stat-card">
+        <div class="value">₹{{ "%.0f"|format(total_revenue / 100) }}</div>
+        <div class="label">Total Revenue</div>
+    </div>
+</div>
+
+<div class="grid-2">
+    <!-- ─── 7-Day Funnel ─── -->
+    <div class="card">
+        <div class="card-title">7-Day Funnel</div>
+        {% if funnel %}
+        {% set max_val = [funnel.first_message, 1] | max %}
+        <div class="funnel">
+            {% set steps = [
+                ("New Users", funnel.first_message, "#2563eb"),
+                ("Language Set", funnel.language_selected, "#3b82f6"),
+                ("Worker Reg", funnel.intent_worker, "#16a34a"),
+                ("Worker Done", funnel.worker_completed, "#15803d"),
+                ("Employer Search", funnel.intent_employer, "#f59e0b"),
+                ("Payment Sent", funnel.employer_payment_sent, "#ea580c"),
+                ("Paid", funnel.employer_paid, "#dc2626"),
+                ("Results Sent", funnel.employer_results, "#9333ea"),
+            ] %}
+            {% for label, count, color in steps %}
+            <div class="funnel-step">
+                <div class="funnel-label">{{ label }}</div>
+                <div class="funnel-count">{{ count }}</div>
+                <div class="funnel-bar-wrap">
+                    <div class="funnel-bar" style="width: {{ (count / max_val * 100) | round(1) }}%; background: {{ color }}; min-width: {% if count > 0 %}30px{% else %}0{% endif %};">
+                        {% if count > 0 %}<span>{{ count }}</span>{% endif %}
+                    </div>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+        {% if funnel.no_workers_found > 0 %}
+        <div class="mt-2 text-sm text-muted">⚠ {{ funnel.no_workers_found }} searches found no workers</div>
+        {% endif %}
+        {% else %}
+        <div class="empty-state">No events tracked yet. Analytics will appear after users interact with the bot.</div>
+        {% endif %}
+    </div>
+
+    <!-- ─── Activity Chart ─── -->
+    <div class="card">
+        <div class="card-title">Daily Activity (14 days)</div>
+        <div class="chart-container">
+            <canvas id="dailyChart"></canvas>
+        </div>
+    </div>
+</div>
+
+<div class="grid-2">
+    <!-- ─── Worker Distribution ─── -->
+    <div class="card">
+        <div class="card-title">Workers by Skill</div>
+        {% if skill_dist %}
+        <table>
+            <thead><tr><th>Skill</th><th class="text-right">Active</th><th class="text-right">Total</th></tr></thead>
+            <tbody>
+            {% for s in skill_dist %}
+            <tr>
+                <td>{{ s.skill | replace("_", " ") | title }}</td>
+                <td class="text-right"><span class="badge badge-green">{{ s.active }}</span></td>
+                <td class="text-right">{{ s.total }}</td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <div class="empty-state">No workers registered yet</div>
+        {% endif %}
+    </div>
+
+    <!-- ─── Top Searched ─── -->
+    <div class="card">
+        <div class="card-title">Most Searched Skills (30 days)</div>
+        {% if top_searched %}
+        <table>
+            <thead><tr><th>Skill</th><th class="text-right">Searches</th><th class="text-right">Paid</th><th class="text-right">Conv %</th></tr></thead>
+            <tbody>
+            {% for s in top_searched %}
+            <tr>
+                <td>{{ s.skill | replace("_", " ") | title }}</td>
+                <td class="text-right">{{ s.searches }}</td>
+                <td class="text-right">{{ s.paid }}</td>
+                <td class="text-right">{{ "%.0f"|format(s.paid / s.searches * 100) if s.searches > 0 else 0 }}%</td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <div class="empty-state">No searches yet</div>
+        {% endif %}
+    </div>
+</div>
+
+<!-- ─── Recent Searches ─── -->
+<div class="card">
+    <div class="card-title">Last 10 Searches</div>
+    <div class="table-scroll">
+    <table>
+        <thead>
+            <tr><th>Employer</th><th>Skill</th><th>Area</th><th>City</th><th>Paid</th><th>Results</th><th>Date</th></tr>
+        </thead>
+        <tbody>
+            {% for s in recent_searches %}
+            <tr>
+                <td><span class="text-muted">****</span>{{ s.employer_phone[-4:] if s.employer_phone and s.employer_phone|length >= 4 else '????' }}</td>
+                <td>{{ s.canonical_skill or s.skill_query or '-' }}</td>
+                <td>{{ s.area or '-' }}</td>
+                <td>{{ s.city or '-' }}</td>
+                <td>
+                    {% if s.paid %}<span class="badge badge-green">Paid</span>
+                    {% elif s.get('waived') %}<span class="badge badge-yellow">Free</span>
+                    {% else %}<span class="badge badge-red">No</span>{% endif %}
+                </td>
+                <td>{{ s.results_sent or 0 }}</td>
+                <td class="text-muted">{{ s.created_at[:16] if s.created_at else '-' }}</td>
+            </tr>
+            {% endfor %}
+            {% if not recent_searches %}
+            <tr><td colspan="7" class="empty-state">No searches yet</td></tr>
+            {% endif %}
+        </tbody>
+    </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const dailyData = {{ daily_stats_json | safe }};
+
+if (dailyData.length > 0) {
+    const ctx = document.getElementById('dailyChart').getContext('2d');
+    new Chart(ctx, {
+        type: 'bar',
+        data: {
+            labels: dailyData.map(d => d.date.slice(5)),
+            datasets: [
+                {
+                    label: 'New Users',
+                    data: dailyData.map(d => d.new_users),
+                    backgroundColor: 'rgba(37,99,235,0.7)',
+                    borderRadius: 4,
+                    order: 2,
+                },
+                {
+                    label: 'Workers Registered',
+                    data: dailyData.map(d => d.workers),
+                    backgroundColor: 'rgba(22,163,74,0.7)',
+                    borderRadius: 4,
+                    order: 2,
+                },
+                {
+                    label: 'Searches',
+                    data: dailyData.map(d => d.searches),
+                    backgroundColor: 'rgba(245,158,11,0.7)',
+                    borderRadius: 4,
+                    order: 2,
+                },
+                {
+                    label: 'Paid',
+                    data: dailyData.map(d => d.paid),
+                    backgroundColor: 'rgba(220,38,38,0.7)',
+                    borderRadius: 4,
+                    order: 2,
+                },
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, padding: 16, font: { size: 11 } } } },
+            scales: {
+                x: { grid: { display: false }, ticks: { font: { size: 10 } } },
+                y: { beginAtZero: true, ticks: { stepSize: 1, font: { size: 10 } } }
+            }
+        }
+    });
+}
+</script>
+{% endblock %}

@@ -1,0 +1,33 @@
+# ─── Web framework ────────────────────────────────────────────
+fastapi==0.111.0
+uvicorn[standard]==0.29.0
+python-multipart==0.0.9      # multipart form parsing for admin routes
+aiofiles==23.2.1
+jinja2==3.1.4                # admin templates
+
+# ─── Config / validation ──────────────────────────────────────
+python-dotenv==1.0.1
+pydantic==2.7.1
+pydantic-settings==2.2.1
+
+# ─── HTTP client ──────────────────────────────────────────────
+httpx==0.27.0                # async calls to WhatsApp / Razorpay / Claude
+
+# ─── Data stores & payments ───────────────────────────────────
+supabase==2.4.2
+razorpay==1.3.0
+
+# ─── LLM clients ──────────────────────────────────────────────
+groq==0.9.0                  # primary LLM (fast + cheap) + Groq Whisper STT
+anthropic==0.28.0            # Claude fallback — kicks in when Groq fails
+                             # or returns low-confidence JSON
+
+# ─── Embeddings (semantic skill matching) ─────────────────────
+sentence-transformers==3.0.1 # paraphrase-multilingual-MiniLM-L12-v2, 384-dim
+
+# ─── Voice transcription fallback ─────────────────────────────
+# Local Whisper ("small" model) used when the Groq hosted Whisper endpoint
+# is down or rate-limits us. Loaded lazily on first failure — no cost at
+# import time. Without this, voice notes would be dropped entirely on Groq
+# outages. See intelligence/voice_pipeline.py:_load_local_whisper.
+openai-whisper

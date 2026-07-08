@@ -1,0 +1,53 @@
+# ── Secrets & env files ──────────────────────────────────────
+.env
+.env.*
+!.env.example
+
+# ── Python cache ─────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+
+# ── Virtual environments ──────────────────────────────────────
+.venv/
+venv/
+env/
+ENV/
+
+# ── Build artefacts ───────────────────────────────────────────
+*.egg-info/
+dist/
+build/
+*.egg
+
+# ── Model cache (large; mounted as a volume at runtime) ───────
+model_cache/
+
+# ── Test & script data (may contain real phone numbers) ───────
+_data_/
+*.csv
+
+# ── Logs ─────────────────────────────────────────────────────
+*.log
+temp_audio/
+
+# ── Docs (not needed in the image) ───────────────────────────
+docs/
+
+# ── Git ───────────────────────────────────────────────────────
+.git/
+.gitignore
+.gitattributes
+
+# ── CI / IDE ──────────────────────────────────────────────────
+.github/
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+# ── Evolution API compose (separate stack) ────────────────────
+evolution-api/

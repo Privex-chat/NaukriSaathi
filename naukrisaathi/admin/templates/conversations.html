@@ -1,0 +1,161 @@
+{% extends "base.html" %}
+{% block title %}Conversations — NaukriSaathi Admin{% endblock %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Conversations</h1>
+        <div class="subtitle">{{ total }} tracked conversations</div>
+    </div>
+</div>
+
+<!-- ─── Stuck Users Alert ─── -->
+{% if stuck_conversations %}
+<div class="card" style="border-left: 4px solid var(--yellow); background: var(--yellow-light);">
+    <div class="card-title" style="color: #92400e;">⚠ Stuck Conversations (no activity for 24h+)</div>
+    <p class="text-sm text-muted mb-2">These users are stuck in non-terminal states. They may need a nudge or there could be a bug.</p>
+    <table>
+        <thead>
+            <tr><th>Phone</th><th>Type</th><th>Stuck In State</th><th>Last Active</th></tr>
+        </thead>
+        <tbody>
+            {% for c in stuck_conversations[:15] %}
+            <tr>
+                <td style="font-family:monospace;font-size:12px;">****{{ c.phone[-4:] if c.phone and c.phone|length >= 4 else '????' }}</td>
+                <td>
+                    {% if c.user_type == 'worker' %}<span class="badge badge-green">Worker</span>
+                    {% elif c.user_type == 'employer' %}<span class="badge badge-blue">Employer</span>
+                    {% else %}<span class="badge badge-gray">Unknown</span>{% endif %}
+                </td>
+                <td><span class="badge badge-yellow">{{ c.state }}</span></td>
+                <td class="text-muted text-sm">{{ c.updated_at[:16] if c.updated_at else '-' }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% if stuck_conversations | length > 15 %}
+    <div class="text-sm text-muted mt-2">... and {{ stuck_conversations | length - 15 }} more</div>
+    {% endif %}
+</div>
+{% else %}
+<div class="card" style="border-left: 4px solid var(--accent); background: var(--accent-light);">
+    <div class="text-sm" style="color: #166534;">✅ No stuck conversations. All users are in terminal states or recently active.</div>
+</div>
+{% endif %}
+
+<!-- ─── Filters ─── -->
+<div class="filters">
+    <form method="get" action="/admin/conversations" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <select name="state">
+            <option value="">All States</option>
+            <option value="IDLE" {{ 'selected' if filter_state == 'IDLE' }}>IDLE</option>
+            <option value="LANGUAGE_SELECTED" {{ 'selected' if filter_state == 'LANGUAGE_SELECTED' }}>LANGUAGE_SELECTED</option>
+            <option value="INTENT_SELECTED" {{ 'selected' if filter_state == 'INTENT_SELECTED' }}>INTENT_SELECTED</option>
+            <option value="WORKER_INTRO" {{ 'selected' if filter_state == 'WORKER_INTRO' }}>WORKER_INTRO</option>
+            <option value="WORKER_DETAILS" {{ 'selected' if filter_state == 'WORKER_DETAILS' }}>WORKER_DETAILS</option>
+            <option value="WORKER_CONFIRM" {{ 'selected' if filter_state == 'WORKER_CONFIRM' }}>WORKER_CONFIRM</option>
+            <option value="WORKER_COMPLETE" {{ 'selected' if filter_state == 'WORKER_COMPLETE' }}>WORKER_COMPLETE</option>
+            <option value="EMPLOYER_QUERY" {{ 'selected' if filter_state == 'EMPLOYER_QUERY' }}>EMPLOYER_QUERY</option>
+            <option value="EMPLOYER_LOCATION" {{ 'selected' if filter_state == 'EMPLOYER_LOCATION' }}>EMPLOYER_LOCATION</option>
+            <option value="EMPLOYER_AWAITING_PAYMENT" {{ 'selected' if filter_state == 'EMPLOYER_AWAITING_PAYMENT' }}>EMPLOYER_AWAITING_PAYMENT</option>
+            <option value="EMPLOYER_COMPLETE" {{ 'selected' if filter_state == 'EMPLOYER_COMPLETE' }}>EMPLOYER_COMPLETE</option>
+            <option value="RETURNING_WORKER_MENU" {{ 'selected' if filter_state == 'RETURNING_WORKER_MENU' }}>RETURNING_WORKER_MENU</option>
+            <option value="RETURNING_EMPLOYER_MENU" {{ 'selected' if filter_state == 'RETURNING_EMPLOYER_MENU' }}>RETURNING_EMPLOYER_MENU</option>
+            <option value="WORKER_MEDIA" {{ 'selected' if filter_state == 'WORKER_MEDIA' }}>WORKER_MEDIA</option>
+            <option value="WORKER_VERIFY_ID" {{ 'selected' if filter_state == 'WORKER_VERIFY_ID' }}>WORKER_VERIFY_ID</option>
+            <option value="WORKER_ADD_SKILL" {{ 'selected' if filter_state == 'WORKER_ADD_SKILL' }}>WORKER_ADD_SKILL</option>
+            <option value="WORKER_REPORT_PICK" {{ 'selected' if filter_state == 'WORKER_REPORT_PICK' }}>WORKER_REPORT_PICK</option>
+            <option value="EMPLOYER_FOLLOWUP_REPLY" {{ 'selected' if filter_state == 'EMPLOYER_FOLLOWUP_REPLY' }}>EMPLOYER_FOLLOWUP_REPLY</option>
+            <option value="EMPLOYER_SEARCH_AGAIN" {{ 'selected' if filter_state == 'EMPLOYER_SEARCH_AGAIN' }}>EMPLOYER_SEARCH_AGAIN</option>
+        </select>
+        <button type="submit" class="btn btn-green btn-sm">Filter</button>
+        {% if filter_state %}
+        <a href="/admin/conversations" class="btn btn-outline btn-sm">Clear</a>
+        {% endif %}
+    </form>
+</div>
+
+<!-- ─── Conversations Table ─── -->
+<div class="card">
+    <div class="table-scroll">
+    <table>
+        <thead>
+            <tr>
+                <th>Phone</th>
+                <th>Type</th>
+                <th>Current State</th>
+                <th>Last Active</th>
+                <th>Data Preview</th>
+                <th>History</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for c in conversations %}
+            <tr>
+                <td style="font-family:monospace;font-size:12px;">****{{ c.phone[-4:] if c.phone and c.phone|length >= 4 else '????' }}</td>
+                <td>
+                    {% if c.user_type == 'worker' %}<span class="badge badge-green">Worker</span>
+                    {% elif c.user_type == 'employer' %}<span class="badge badge-blue">Employer</span>
+                    {% else %}<span class="badge badge-gray">—</span>{% endif %}
+                </td>
+                <td>
+                    {% set s = c.state or 'IDLE' %}
+                    {% if s == 'WORKER_COMPLETE' or s == 'EMPLOYER_COMPLETE' %}<span class="badge badge-green">{{ s }}</span>
+                    {% elif s == 'IDLE' %}<span class="badge badge-gray">{{ s }}</span>
+                    {% elif 'AWAITING_PAYMENT' in s %}<span class="badge badge-yellow">{{ s }}</span>
+                    {% else %}<span class="badge badge-blue">{{ s }}</span>{% endif %}
+                </td>
+                <td class="text-muted text-sm">{{ c.updated_at[:16] if c.updated_at else '-' }}</td>
+                <td class="text-sm text-muted" style="max-width:300px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                    {% set td = c.temp_data %}
+                    {% if td is string %}
+                        {% if td | length > 80 %}{{ td[:80] }}...{% else %}{{ td }}{% endif %}
+                    {% elif td is mapping %}
+                        {% set preview_keys = ['name','canonical_skill','city','area','intent'] %}
+                        {% for k in preview_keys %}{% if td.get(k) %}{{ k }}={{ td[k] }} {% endif %}{% endfor %}
+                    {% else %}-{% endif %}
+                </td>
+                <td><a href="/admin/messages?phone={{ c.phone }}" class="btn btn-sm btn-outline">History</a></td>
+            </tr>
+            {% endfor %}
+            {% if not conversations %}
+            <tr><td colspan="6" class="empty-state">No conversations</td></tr>
+            {% endif %}
+        </tbody>
+    </table>
+    </div>
+
+    {% if total_pages > 1 %}
+    <div class="pagination">
+        {% for p in range(1, total_pages + 1) %}
+        <a href="/admin/conversations?page={{ p }}&state={{ filter_state or '' }}"
+           class="{{ 'active' if p == page else '' }}">{{ p }}</a>
+        {% endfor %}
+    </div>
+    {% endif %}
+</div>
+
+<!-- ─── State Machine Reference ─── -->
+<div class="card" style="background:#f9fafb;">
+    <div class="card-title">State Machine Reference</div>
+    <div class="grid-2">
+        <div>
+            <div class="text-sm" style="font-weight:600; margin-bottom:8px;">Worker Flow (v2)</div>
+            <div class="text-sm text-muted" style="line-height:2;">
+                IDLE → LANGUAGE_SELECTED → INTENT_SELECTED → <span class="badge badge-blue">WORKER_INTRO</span> →
+                <span class="badge badge-blue">WORKER_DETAILS</span> →
+                <span class="badge badge-blue">WORKER_CONFIRM</span> →
+                <span class="badge badge-green">WORKER_COMPLETE</span>
+            </div>
+        </div>
+        <div>
+            <div class="text-sm" style="font-weight:600; margin-bottom:8px;">Employer Flow (v2)</div>
+            <div class="text-sm text-muted" style="line-height:2;">
+                IDLE → LANGUAGE_SELECTED → INTENT_SELECTED → <span class="badge badge-blue">EMPLOYER_QUERY</span> →
+                <span class="badge badge-blue">EMPLOYER_LOCATION</span> →
+                <span class="badge badge-yellow">EMPLOYER_AWAITING_PAYMENT</span> →
+                <span class="badge badge-green">EMPLOYER_COMPLETE</span>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,76 @@
+NaukriSaathi — NOTICE
+=====================================================================
+
+COPYRIGHT
+----------------------------------------------------------------------
+
+Copyright (c) 2026 Hemansh. All rights reserved.
+
+NaukriSaathi is free software under the GNU Affero General Public
+License v3 (AGPLv3). You may redistribute and/or modify it under
+the terms of the AGPLv3, as published by the Free Software Foundation.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+LICENSE file for details.
+
+DUAL LICENSE
+----------------------------------------------------------------------
+
+NaukriSaathi is offered under a dual-license model:
+
+  1. AGPL v3 (default) — free, copyleft, network-source-sharing required
+  2. Commercial License — proprietary use, no source-sharing required
+
+See LICENSE and LICENSING.md for details.
+
+SKILL TAXONOMY DATA
+----------------------------------------------------------------------
+
+The full multilingual skill taxonomy (54 canonical skills with 8+
+language variants) is a separately governed data asset. The public
+repository includes a starter/demo taxonomy for development. The
+full taxonomy requires a commercial license or is available under
+AGPL terms when distributed with complete corresponding source.
+
+CONTACT
+----------------------------------------------------------------------
+
+  Author   : Hemansh
+  Email    : privexchat@gmail.com
+  GitHub   : https://github.com/Privex-chat
+  LinkedIn : https://www.linkedin.com/in/sonixaep/
+
+THIRD-PARTY SERVICES
+----------------------------------------------------------------------
+
+NaukriSaathi integrates with the following services via their
+official APIs. Each is subject to its own terms.
+
+  - WhatsApp / Meta Platforms, Inc.
+  - Evolution API (MIT licensed — atrevead/evolution-api)
+  - Supabase, Inc.
+  - Razorpay Software Pvt. Ltd.
+  - Groq, Inc.
+  - Anthropic, PBC
+  - OpenStreetMap / Nominatim (geocoding)
+  - Railway Corp.
+
+THIRD-PARTY OPEN-SOURCE LIBRARIES
+----------------------------------------------------------------------
+
+NaukriSaathi uses the open-source Python libraries listed in
+requirements.txt, each under its own license (MIT, Apache 2.0, BSD,
+etc.). Using these libraries does not place NaukriSaathi's own code
+under any open-source license, and no NaukriSaathi code is
+distributed as part of any of those libraries.
+
+REPORTING MISUSE
+----------------------------------------------------------------------
+
+If you believe this code is being redistributed in violation of
+the AGPL or used without a required commercial license, email:
+
+  privexchat@gmail.com
+  Subject: [INFRINGEMENT] NaukriSaathi — <brief description>

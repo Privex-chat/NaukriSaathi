@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}Approvals — NaukriSaathi Admin{% endblock %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Worker Approvals</h1>
+        <div class="subtitle">{{ pending|length }} registration(s) awaiting review — not searchable until approved</div>
+    </div>
+</div>
+
+{% if message %}
+<div class="card" style="border-left: 4px solid var(--accent);">{{ message }}</div>
+{% endif %}
+
+<!-- ─── Filters ─── -->
+<div class="filters">
+    <form method="get" action="/admin/approvals" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <select name="gender">
+            <option value="">Any gender</option>
+            <option value="female" {% if filter_gender == 'female' %}selected{% endif %}>Female</option>
+            <option value="male" {% if filter_gender == 'male' %}selected{% endif %}>Male</option>
+        </select>
+        <input type="text" name="city" placeholder="City" value="{{ filter_city or '' }}">
+        <select name="skill">
+            <option value="">Any skill</option>
+            {% for s in skill_options %}
+            <option value="{{ s.key }}" {% if filter_skill == s.key %}selected{% endif %}>{{ s.label }}</option>
+            {% endfor %}
+        </select>
+        <label style="font-size:13px;display:flex;align-items:center;gap:4px;">
+            <input type="checkbox" name="verified" value="true" {% if filter_verified == 'true' %}checked{% endif %}>
+            ID-verified only
+        </label>
+        <button type="submit" class="btn btn-green btn-sm">Filter</button>
+        {% if filter_gender or filter_city or filter_skill or filter_verified %}
+        <a href="/admin/approvals" class="btn btn-outline btn-sm">Clear</a>
+        {% endif %}
+    </form>
+</div>
+
+{% if not pending %}
+<div class="card"><div class="empty-state">No pending approvals.</div></div>
+{% endif %}
+
+{% for w in pending %}
+<div class="card">
+    <div style="display:flex; gap:20px; flex-wrap:wrap; align-items:flex-start;">
+        {% if w.photo_url %}
+        <img src="{{ w.photo_url }}" alt="worker photo"
+             style="width:110px;height:110px;object-fit:cover;border-radius:8px;border:1px solid var(--border);flex-shrink:0;">
+        {% endif %}
+        <div style="flex:1;min-width:240px;">
+            <table>
+                <tr><td class="text-muted">Name</td><td><strong>{{ w.name }}</strong>
+                    {% if w.gender %}<span class="badge {{ 'badge-blue' if w.gender == 'male' else 'badge-yellow' }}">{{ w.gender }}</span>{% endif %}
+                    {% if w.verification_status == 'verified' %}<span class="badge badge-green">ID verified</span>{% endif %}
+                </td></tr>
+                <tr><td class="text-muted">Phone</td><td style="font-family:monospace;">{{ w.phone }}</td></tr>
+                <tr><td class="text-muted">Skill(s)</td><td>{{ ', '.join(w.skills) if w.skills else w.canonical_skill }}
+                    <span class="text-muted text-sm">("{{ w.skill_raw }}")</span></td></tr>
+                <tr><td class="text-muted">Location</td><td>{{ w.area or '-' }}, {{ w.city }}</td></tr>
+                <tr><td class="text-muted">Experience</td><td>{{ w.experience_years if w.experience_years is not none else '-' }} yrs</td></tr>
+                <tr><td class="text-muted">Languages</td><td>{{ ', '.join(w.languages) if w.languages else '-' }}</td></tr>
+                <tr><td class="text-muted">Registered</td><td class="text-sm">{{ w.created_at[:16].replace('T', ' ') if w.created_at else '-' }}</td></tr>
+            </table>
+            {% if w.voice_intro_url %}
+            <audio controls preload="none" src="{{ w.voice_intro_url }}" style="margin-top:8px;max-width:280px;"></audio>
+            {% endif %}
+            <div class="mt-4" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+                <form method="post" action="/admin/approvals/decide" style="display:inline;">
+                    <input type="hidden" name="phone" value="{{ w.phone }}">
+                    <div style="display:flex;gap:10px;">
+                        <button class="btn btn-green" type="submit" name="decision" value="approve">Approve</button>
+                        <button class="btn btn-red" type="submit" name="decision" value="reject">Reject</button>
+                    </div>
+                </form>
+                {% if w.verification_status != 'verified' and w.verification_status != 'pending' %}
+                <form method="post" action="/admin/workers/request-id" style="display:inline;">
+                    <input type="hidden" name="phone" value="{{ w.phone }}">
+                    <input type="hidden" name="return_to" value="approvals">
+                    <input type="hidden" name="city" value="{{ filter_city or '' }}">
+                    <input type="hidden" name="skill" value="{{ filter_skill or '' }}">
+                    <input type="hidden" name="gender" value="{{ filter_gender or '' }}">
+                    <input type="hidden" name="verified" value="{{ filter_verified or '' }}">
+                    <button type="submit" class="btn btn-outline"
+                            title="Sends a WhatsApp message asking this worker for an ID photo (Aadhaar / Voter ID / DL) — request verification side-by-side with approval">Request ID</button>
+                </form>
+                {% elif w.verification_status == 'pending' %}
+                <span class="badge badge-yellow">ID review pending</span>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endfor %}
+{% endblock %}

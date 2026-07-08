@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block title %}Add Worker — NaukriSaathi Admin{% endblock %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Add Worker</h1>
+        <div class="subtitle">Manually register a worker who can't self-onboard via WhatsApp</div>
+    </div>
+    <a href="/admin/workers" class="btn btn-outline btn-sm">← Back to list</a>
+</div>
+
+{% if error %}
+<div class="card" style="border-left: 4px solid var(--red); background: var(--red-light);">
+    <strong style="color: var(--red);">Error:</strong> {{ error }}
+</div>
+{% endif %}
+
+{% if success %}
+<div class="card" style="border-left: 4px solid var(--accent); background: var(--accent-light);">
+    <strong style="color: #166534;">✓ Success:</strong> {{ success }}
+</div>
+{% endif %}
+
+<div class="card">
+    <form method="post" action="/admin/workers/add" style="display: grid; gap: 16px; max-width: 720px;">
+
+        <div class="grid-2">
+            <div>
+                <label style="display: block; font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;">Phone *</label>
+                <input type="tel" name="phone" required placeholder="+91 98765 43210"
+                       style="width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; font-size: 14px;">
+                <div class="text-sm text-muted mt-1">Will be normalised automatically. 10 digits or +91 prefixed.</div>
+            </div>
+
+            <div>
+                <label style="display: block; font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;">Name *</label>
+                <input type="text" name="name" required placeholder="Full name"
+                       style="width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; font-size: 14px;">
+            </div>
+        </div>
+
+        <div class="grid-2">
+            <div>
+                <label style="display: block; font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;">Skill *</label>
+                <select name="canonical_skill" required
+                        style="width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; font-size: 14px; background: var(--card);">
+                    <option value="">— Select skill —</option>
+                    {% for s in skill_options %}
+                    <option value="{{ s.key }}">{{ s.label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div>
+                <label style="display: block; font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;">Skill Raw (optional)</label>
+                <input type="text" name="skill_raw" placeholder="How they described it (e.g. &quot;pipe ka kaam&quot;)"
+                       style="width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; font-size: 14px;">
+            </div>
+        </div>
+
+        <div class="grid-2">
+            <div>
+                <label style="display: block; font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;">Area / Neighbourhood</label>
+                <input type="text" name="area" placeholder="e.g. Sector 17"
+                       style="width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; font-size: 14px;">
+            </div>
+
+            <div>
+                <label style="display: block; font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;">City *</label>
+                <input type="text" name="city" required placeholder="e.g. Chandigarh"
+                       style="width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; font-size: 14px;">
+            </div>
+        </div>
+
+        <div class="grid-3">
+            <div>
+                <label style="display: block; font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;">Experience (years)</label>
+                <input type="number" name="experience_years" min="0" max="60" placeholder="0–60"
+                       style="width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; font-size: 14px;">
+            </div>
+
+            <div>
+                <label style="display: block; font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;">Service Radius</label>
+                <select name="service_radius"
+                        style="width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; font-size: 14px; background: var(--card);">
+                    <option value="local">Local (5 km)</option>
+                    <option value="nearby" selected>Nearby (15 km)</option>
+                    <option value="city">City-wide (50 km)</option>
+                </select>
+            </div>
+
+            <div>
+                <label style="display: block; font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;">Languages</label>
+                <input type="text" name="languages" placeholder="Hindi, English, Punjabi"
+                       style="width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; font-size: 14px;">
+                <div class="text-sm text-muted mt-1">Comma-separated</div>
+            </div>
+        </div>
+
+        <div class="text-sm text-muted" style="padding: 12px; background: var(--blue-light); border-radius: 6px; border-left: 3px solid var(--blue);">
+            💡 On submit we auto-generate the semantic embedding and attempt to geocode the area.
+            Failures there don't block worker creation — the worker will still appear in the list.
+        </div>
+
+        <div style="display: flex; gap: 10px; justify-content: flex-end;">
+            <a href="/admin/workers" class="btn btn-outline">Cancel</a>
+            <button type="submit" class="btn btn-green">Add Worker</button>
+        </div>
+    </form>
+</div>
+{% endblock %}
