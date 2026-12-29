@@ -71,7 +71,6 @@ class Settings(BaseSettings):
 
     # Config
     search_price_paise: int = 2000  # 2000 paise = ₹20
-    language_filter_price_paise: int = 5000
     max_results_per_search: int = 5
     similarity_threshold: float = 0.65
     embedding_load_mode: str = "lazy"
@@ -444,7 +443,6 @@ async def _handle_parsed_message(parsed: dict) -> None:
                 msg_type=msg_type,
                 media_bytes=media_bytes,
                 search_price_paise=settings.search_price_paise,
-                language_filter_price_paise=settings.language_filter_price_paise,
                 max_results=settings.max_results_per_search,
                 app_base_url=settings.app_base_url,
                 similarity_threshold=settings.similarity_threshold,

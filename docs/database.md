@@ -1,6 +1,6 @@
 # NaukriSaathi — Database Schema
 
-Supabase PostgreSQL 15 + `pgvector` extension. Ten tables (adds `employer_reports` + `messages` in migration 007), two SQL functions (`match_workers`, `increment_worker_rating`), two storage buckets (`worker-media` public, `verification-ids` private). The full DDL lives in `schema.sql`; migrations for existing databases live in `migrations/`. This document is the human-readable reference.
+Supabase PostgreSQL 15 + `pgvector` extension. Eleven tables (adds `employer_reports` + `messages` in migration 007 and `whatsapp_lids` in migration 008; RLS enabled on all 11 in migration 009), two SQL functions (`match_workers` v4, `increment_worker_rating`), two storage buckets (`worker-media` public, `verification-ids` private). The full DDL lives in `schema.sql`; migrations for existing databases live in `migrations/`. This document is the human-readable reference.
 
 ---
 
@@ -138,15 +138,13 @@ Every registered service provider. One row per phone number.
 |---|---|---|---|
 | `workers_pkey` | btree | `id` | PK |
 | `workers_phone_key` | btree unique | `phone` | UK |
-| `idx_workers_embedding` | **ivfflat** | `embedding vector_cosine_ops` | Semantic similarity (`lists=100`) |
+| `idx_workers_embedding` | **hnsw** | `embedding vector_cosine_ops` | Semantic similarity (migration `012`, replaces `ivfflat`) |
 | `idx_workers_city_skill_active` | btree | `(city, canonical_skill, is_active)` | Most common filter query |
+| `idx_workers_last_pinged` | btree (partial) | `(last_pinged_at)` | Inactivity pings & 3-day auto-pause (migration `011`) |
 
 ### Soft delete semantics
 
-`soft_delete_worker` sets `name='[DELETED]'` and `is_active=false`. We never `DELETE` from `workers` in the normal flow because:
-1. Searches may still reference the worker in `searches.results_data`.
-2. Analytics needs to track that a user existed and left.
-3. Re-registration after a soft delete is handled by a hard `create_worker` — but the old row is still there with its timestamps, useful for churn metrics.
+`soft_delete_worker` sets `name='[DELETED]'`, `is_active=false`, scrubs PII/media columns (`_ERASURE_COLUMNS`), purges storage objects, deletes `whatsapp_lids`, and anonymizes worker-scoped rows in `messages`, `worker_leads`, `ratings`, `employer_reports` (`worker_phone` + `reason` only, leaving `employer_phone` intact so 3-strike blocks hold), and `events` using a random `deleted_<hex>` token. Re-adding the same phone in `/admin/workers/add` reuses and resets the tombstone row.
 
 Hard delete (`delete_worker_by_phone`) exists only for the test-flow script.
 
@@ -367,8 +365,13 @@ If `search_workers` in Python can't get pgvector results (no embedding, RPC erro
 - `migrations/005_trust_safety.sql` — adds gender/verification/rating columns, search preference columns, the `ratings` table, `increment_worker_rating`, the storage buckets, and the v2 `match_workers` RPC.
 - `migrations/006_worker_approval.sql` — adds the `approval_status` gate; existing workers grandfathered as approved, `match_workers` v3 returns approved only.
 - `migrations/007_reports_and_message_log.sql` — adds `employer_reports` (worker REPORT command; UNIQUE per worker/employer/day; 3+ distinct reporting workers in 90 days = employer blocked from searching) and `messages` (full inbound/outbound log with `[voice]`/`[image]` markers, 90-day retention pruned by `scripts/admin_digest.py`).
+- `migrations/008_whatsapp_lids.sql` — adds `whatsapp_lids` (`phone → @lid` fallback cache for Evolution API v2.4.0 typing indicators) with RLS enabled.
+- `migrations/009_enable_rls.sql` — enables Row Level Security on all 11 tables (blocks anon/public PostgREST access).
+- `migrations/010_match_workers_v4.sql` — `match_workers` v4 with SQL-level `match_gender`, `match_verified_only`, `exclude_ids`, and case-insensitive `match_language` before `LIMIT`.
+- `migrations/011_worker_last_pinged_at.sql` — adds `workers.last_pinged_at` + partial index for `scripts/ping_workers.py` 3-day auto-pause.
+- `migrations/012_hnsw_embedding_index.sql` — replaces `ivfflat (lists=100)` with `hnsw (embedding vector_cosine_ops)`.
 
-Run order: 001 → 002 → 003 → 004 → 005 → 006 → 007. Each file is idempotent (`CREATE TABLE IF NOT EXISTS`, `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`). See `migrations/README.md` for the full checklist.
+Run order: 001 → 002 → 003 → 004 → 005 → 006 → 007 → 008 → 009 → 010 → 011 → 012. Each file is idempotent (`CREATE TABLE IF NOT EXISTS`, `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`). See `migrations/README.md` for the full checklist.
 
 ---
 

@@ -1,6 +1,6 @@
 -- ============================================================
 -- NaukriSaathi — Complete Database Schema
--- Single source of truth. Version: 1.1
+-- Single source of truth. Version: 1.2.0
 -- 
 -- Database: Supabase (PostgreSQL 15 + pgvector)
 -- Embedding model: paraphrase-multilingual-MiniLM-L12-v2 (384-dim)

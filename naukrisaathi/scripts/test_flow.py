@@ -45,7 +45,7 @@ async def run_tests():
         from utils.phone import normalise_phone
         from utils.text import clean_text, is_affirmative, extract_number
         from intelligence.skills_taxonomy import resolve_skill, get_all_canonical_keys
-        from intelligence.entity_extractor import extract_entities, detect_intent
+        from intelligence.entity_extractor import extract_entities
         from intelligence.embedding_service import load_model, embed
         from integrations.supabase_client import (
             init_supabase, get_conversation, upsert_conversation,

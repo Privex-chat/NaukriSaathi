@@ -378,14 +378,16 @@ naukrisaathi/
 │   ├── request_guard.py      # Dedup, rate limit, per-phone locks
 │   ├── profile_score.py      # Profile completeness scoring
 │   └── analytics.py          # Fire-and-forget event tracking
-├── migrations/               # Idempotent SQL migrations (001–005)
+├── migrations/               # Idempotent SQL migrations (001–012)
 └── scripts/
     ├── test_flow.py          # Integration test
     ├── test_matching_logic.py# Ranking / filter / resolver self-check
     ├── seed_workers.py       # CSV import
     ├── notify_workers.py     # Daily lead digest (cron)
     ├── send_followups.py     # 24h employer follow-up (cron)
-    └── ping_workers.py       # Re-activation pings (cron)
+    ├── ping_workers.py       # Re-activation pings + 3d auto-pause (cron)
+    ├── admin_digest.py       # Daily ops digest + 90d message pruning (cron)
+    └── watchdog.py           # Backend + Evolution health alerts (cron)
 ```
 
 ---

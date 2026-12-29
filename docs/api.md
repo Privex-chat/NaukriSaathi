@@ -327,7 +327,9 @@ Every admin route has `username: str = Depends(verify_admin)` in its signature. 
 {payment_link_id}|{payment_link_reference_id}|{payment_link_status}|{razorpay_payment_id}
 ```
 
-and compares HMAC-SHA256 with `RAZORPAY_WEBHOOK_SECRET` using `hmac.compare_digest` (constant-time). Both GET callback and POST webhook are verified independently.
+and compares HMAC-SHA256 with `RAZORPAY_KEY_SECRET` (callback redirect secret) using `hmac.compare_digest` (constant-time). Server-to-server `POST /payment-callback` webhooks are verified independently by `verify_webhook_signature` over the raw body using `RAZORPAY_WEBHOOK_SECRET`. Both fail closed if the secret or signature is empty.
+
+For WhatsApp webhooks (`POST /webhook`), optional `EVOLUTION_WEBHOOK_SECRET` (via `X-Webhook-Secret` header or `?token=`) is checked in `evolution` mode, and optional `META_APP_SECRET` (via `X-Hub-Signature-256`) is checked in `meta` mode.
 
 ---
 

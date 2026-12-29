@@ -50,7 +50,8 @@ flowchart LR
 **Where**: `main.py::GET /webhook` (Meta verification challenge), `main.py::POST /payment-callback`, `main.py::GET /payment-callback`.
 
 **How**:
-- Meta verification compares `hub.verify_token` against `META_VERIFY_TOKEN` via plain string equality. If wrong → 403.
+- Meta verification compares `hub.verify_token` against `META_VERIFY_TOKEN` via `hmac.compare_digest`. If wrong → 403. Optional `META_APP_SECRET` enables `X-Hub-Signature-256` verification on Meta `POST /webhook`.
+- Evolution webhook (`POST /webhook` in `evolution` mode) checks optional `EVOLUTION_WEBHOOK_SECRET` via `X-Webhook-Secret` header or `?token=` using `hmac.compare_digest`.
 - Razorpay GET callback rebuilds the signed message as `{payment_link_id}|{payment_link_reference_id}|{payment_link_status}|{razorpay_payment_id}`, computes HMAC-SHA256 with `RAZORPAY_KEY_SECRET`, and compares with `hmac.compare_digest` (constant-time).
 - Razorpay POST webhook reads the raw body, computes HMAC-SHA256 with `RAZORPAY_WEBHOOK_SECRET`, compares with `X-Razorpay-Signature`.
 
@@ -159,14 +160,13 @@ These are intentional gaps at the current launch stage. Documented here so we ca
 
 | Gap | Why not today | Trigger to fix |
 |---|---|---|
-| **CSRF on admin forms** | Basic Auth sent on every request prevents cross-origin form submission in practice. No cookies to steal. | Switch to session-based admin auth |
-| **2FA on admin** | Team is small, Basic Auth is simple. Password rotation on any suspicion. | Team grows past 3 people |
+| **2FA on admin** | Team is small, Basic Auth + `verify_same_origin` CSRF check on POST routes. Password rotation on any suspicion. | Team grows past 3 people |
 | **CAPTCHA on WhatsApp intake** | There's no cheap way to CAPTCHA a WhatsApp user; the 15/min rate limit is the defence. | Bot floods from compromised numbers |
 | **TLS cert pinning to Supabase** | Railway + Supabase have valid certs and TLS 1.3. Pinning complicates rotation. | Man-in-the-middle concern proven |
 | **Field-level encryption of phone numbers in DB** | Phone is the primary key for conversations; encrypting it would break every query. | Regulatory requirement appears |
 | **Signed outbound messages** | WhatsApp Business API doesn't support it. We trust Meta / Evolution. | Impossible on WhatsApp |
 | **Per-IP rate limit on webhook** | WhatsApp's IP pool is small; per-IP limiting would block the legitimate sender. | Not applicable |
-| **Row-level security in Supabase** | Service key bypasses RLS anyway. Admin access is gated at the API layer. | Multi-tenant refactor |
+| **Row-level security in Supabase** | **Enabled** on all 11 tables (migration `009`) with no anon/authenticated policies; backend uses `SUPABASE_SERVICE_KEY` (bypasses RLS). | Multi-tenant refactor |
 | **Audit log of admin actions** | `events` captures some admin writes but not reads. | Compliance demand |
 | **PII redaction in outbound logs** | Phone is masked. Free-text user content (which could contain names, addresses) is logged at DEBUG but not INFO. | Log retention beyond 14 days |
 

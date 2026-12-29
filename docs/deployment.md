@@ -357,7 +357,9 @@ Don't pre-optimize any of this. The boring single-process model is the whole poi
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | Webhooks 5xx on boot | Supabase key wrong / DB unreachable | Check `SUPABASE_URL` + `SUPABASE_SERVICE_KEY`, verify project is not paused |
-| Payment callback 400 `Invalid payment callback` | Signature mismatch | Webhook secret on Razorpay dashboard must match `RAZORPAY_WEBHOOK_SECRET` env var exactly |
+| Payment callback 400 `Invalid payment callback` | Signature mismatch | GET callback uses `RAZORPAY_KEY_SECRET`; POST webhook uses `RAZORPAY_WEBHOOK_SECRET` (must match Razorpay dashboard) |
+| Evolution API `503 LICENSE_REQUIRED` | Evolution v2.4.0 license not activated | Activate license in Evolution Manager; watchdog alerts on `license_required` |
+| Typing indicator not showing | Missing `@lid` mapping / outdated webhook events | Ensure `MESSAGES_UPSERT` and `MESSAGES_UPDATE` are enabled in Evolution Manager; apply migration `008_whatsapp_lids.sql` |
 | Voice notes never work | `ffmpeg` missing from container | Check `nixpacks.toml` includes `ffmpeg` in `nixPkgs` |
 | First employer search takes 40+ seconds | Lazy embedding load | Switch to `EMBEDDING_LOAD_MODE=startup` or add a warmup route called in `lifespan` |
 | `/admin` returns 401 repeatedly | Basic auth creds wrong or env var unset | Redeploy with correct `ADMIN_USERNAME` / `ADMIN_PASSWORD` |

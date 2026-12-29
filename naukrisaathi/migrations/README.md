@@ -16,9 +16,14 @@ applied to production; create a new file instead.
 | 005 | `005_trust_safety.sql`                  | Gender/verification/rating columns, search preferences, `ratings` table, `increment_worker_rating()`, storage buckets, `match_workers()` v2 |
 | 006 | `006_worker_approval.sql`               | `approval_status` gate (existing workers grandfathered as approved), `match_workers()` v3 filters approved only |
 | 007 | `007_reports_and_message_log.sql`       | `employer_reports` table (worker REPORT command, 3-strike block) + `messages` table (full in/out message log, 90-day retention) |
+| 008 | `008_whatsapp_lids.sql`                 | `whatsapp_lids` table (`phone → @lid` fallback cache for Evolution API typing presence) with RLS enabled |
+| 009 | `009_enable_rls.sql`                    | Enables Row Level Security on all 11 tables (blocks anon/public PostgREST access) |
+| 010 | `010_match_workers_v4.sql`              | `match_workers()` v4 — SQL-level `match_gender`, `match_verified_only`, `exclude_ids`, case-insensitive `match_language` before `LIMIT` |
+| 011 | `011_worker_last_pinged_at.sql`         | Adds `workers.last_pinged_at` + partial index for `scripts/ping_workers.py` 3-day auto-pause |
+| 012 | `012_hnsw_embedding_index.sql`          | Replaces `ivfflat (lists=100)` with `hnsw (embedding vector_cosine_ops)` for strong recall at all table sizes |
 
 `schema.sql` at the repo root is the hydrated-HEAD snapshot — running
-it on a fresh database yields the same state as applying 001 → 007 in
+it on a fresh database yields the same state as applying 001 → 012 in
 order. Use it only for fresh installs; never run it against an
 existing production DB.
 
@@ -103,6 +108,32 @@ SELECT count(*) FROM workers WHERE approval_status IS NULL;
 SELECT to_regclass('public.employer_reports') IS NOT NULL AS reports_exists,
        to_regclass('public.messages') IS NOT NULL AS messages_exists;
 -- expect t, t
+
+-- 008 verification
+SELECT to_regclass('public.whatsapp_lids') IS NOT NULL AS lids_exists;
+-- expect t
+
+-- 009 verification
+SELECT tablename, rowsecurity FROM pg_tables
+ WHERE schemaname = 'public'
+ ORDER BY tablename;
+-- expect rowsecurity = t for all 11 app tables
+
+-- 010 verification
+SELECT pg_get_function_identity_arguments(oid)
+  FROM pg_proc
+ WHERE proname = 'match_workers';
+-- expect 9 arguments (includes match_gender, match_verified_only, exclude_ids)
+
+-- 011 verification
+SELECT column_name FROM information_schema.columns
+ WHERE table_name = 'workers' AND column_name = 'last_pinged_at';
+-- expect 1 row
+
+-- 012 verification
+SELECT indexdef FROM pg_indexes
+ WHERE tablename = 'workers' AND indexname = 'idx_workers_embedding';
+-- expect USING hnsw (...)
 ```
 
 ## Rollback strategy

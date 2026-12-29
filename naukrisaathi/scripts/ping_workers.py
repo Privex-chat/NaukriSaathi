@@ -29,75 +29,9 @@ from integrations.supabase_client import (
 from integrations.whatsapp import init_whatsapp, send_message
 from integrations.evolution_client import init_evolution, close_evolution
 from integrations.meta_client import init_meta
-from bot.messages import get_message
+from bot.messages import get_message, PING_MESSAGE, AUTOPAUSE_MESSAGE
 
 logger = get_logger("scripts.ping_workers")
-
-PING_MESSAGE = {
-    "hindi": (
-        "नमस्ते {name} जी 👋\n"
-        "आप NaukriSaathi में registered हैं।\n"
-        "अगर आप अभी भी काम के लिए available हैं, तो *ACTIVE* भेजें।\n"
-        "अगर नहीं, तो *PAUSE* भेजें।\n\n"
-        "(3 दिन में जवाब न मिलने पर आपकी listing अपने-आप pause हो जाएगी।)"
-    ),
-    "english": (
-        "Hello {name} 👋\n"
-        "You are registered on NaukriSaathi.\n"
-        "If you're still available for work, reply *ACTIVE*.\n"
-        "If not, reply *PAUSE*.\n\n"
-        "(If there's no reply in 3 days, your listing will be paused automatically.)"
-    ),
-    "hinglish": (
-        "Namaste {name} 👋\n"
-        "Aap NaukriSaathi mein registered hain.\n"
-        "Agar aap abhi bhi kaam ke liye available hain, to *ACTIVE* bhejein.\n"
-        "Agar nahi, to *PAUSE* bhejein.\n\n"
-        "(If no reply in 3 days, your listing will be paused automatically.)"
-    ),
-    "punjabi": (
-        "Sat Sri Akal {name} ji 👋\n"
-        "Tusi NaukriSaathi vich registered ho.\n"
-        "Je tusi haje vi kaam layi available ho, taan *ACTIVE* bhejo.\n"
-        "Je nahi, taan *PAUSE* bhejo.\n\n"
-        "(Je 3 dinaan vich jawab na milya, tuhadi listing apne-aap pause ho javegi.)"
-    ),
-    "marathi": (
-        "नमस्कार {name} 👋\n"
-        "तुम्ही NaukriSaathi मध्ये registered आहात.\n"
-        "तुम्ही अजूनही कामासाठी उपलब्ध असल्यास *ACTIVE* पाठवा.\n"
-        "नसल्यास *PAUSE* पाठवा.\n\n"
-        "(3 दिवसांत उत्तर न मिळाल्यास तुमची listing आपोआप pause केली जाईल.)"
-    ),
-}
-
-AUTOPAUSE_MESSAGE = {
-    "hindi": (
-        "नमस्ते {name} जी,\n"
-        "कोई जवाब न मिलने के कारण आपकी NaukriSaathi listing अभी pause कर दी गई है।\n"
-        "काम के लिए फिर से चालू करने के लिए कभी भी *RESUME* भेजें।"
-    ),
-    "english": (
-        "Hello {name},\n"
-        "Since we didn't hear back, your NaukriSaathi listing has been paused.\n"
-        "Send *RESUME* anytime to make it active again."
-    ),
-    "hinglish": (
-        "Namaste {name},\n"
-        "Koi reply na milne ki wajah se aapki NaukriSaathi listing pause kar di gayi hai.\n"
-        "Dobara chalu karne ke liye kabhi bhi *RESUME* bhejein."
-    ),
-    "punjabi": (
-        "Sat Sri Akal {name} ji,\n"
-        "Jawab na milan kar ke tuhadi NaukriSaathi listing pause kar ditti gayi hai.\n"
-        "Dobara chalu karan layi kade vi *RESUME* bhejo."
-    ),
-    "marathi": (
-        "नमस्कार {name},\n"
-        "उत्तर न मिळाल्यामुळे तुमची NaukriSaathi listing सध्या pause केली आहे.\n"
-        "पुन्हा सुरू करण्यासाठी कधीही *RESUME* पाठवा."
-    ),
-}
 
 
 async def _flush_bg_tasks() -> None:

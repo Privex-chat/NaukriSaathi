@@ -15,6 +15,7 @@ import json
 from bot.messages import (
     get_message, GENERIC_ERROR,
     EMPLOYER_NO_WORKERS_NOTIFY_ASK, EMPLOYER_NOTIFY_REGISTERED,
+    EMPLOYER_PAYMENT_PENDING,
     EMPLOYER_SEARCH_AGAIN_PROMPT,
     EMPLOYER_FOLLOWUP_POSITIVE_REPLY, EMPLOYER_FOLLOWUP_RETRY_REPLY,
     EMPLOYER_BLOCKED,
@@ -99,9 +100,9 @@ async def _send_worker_media(phone: str, workers: list[dict],
 
 EMPLOYER_ASK_QUERY = {
     "hindi": (
-        "आपको कैसा वर्कर चाहिए? बस बता दो:\n\n"
-        "जैसे: \"plumber chahiye Sector 17 Chandigarh mein\"\n"
-        "या: \"maid for cleaning, Mohali Phase 5\""
+        "आपको कैसा वर्कर चाहिए? बस बताएं:\n\n"
+        "जैसे: \"Sector 17 Chandigarh में plumber चाहिए\"\n"
+        "या: \"Mohali Phase 5 में सफाई के लिए maid\""
     ),
     "english": (
         "What kind of worker do you need? Just tell me:\n\n"
@@ -135,11 +136,11 @@ EMPLOYER_ASK_AREA_CITY = {
 
 EMPLOYER_CONFIRM_AND_PAY = {
     "hindi": (
-        "{area} में {count} {skill} available hain!\n\n"
-        "Unki details paane ke liye sirf ₹{price} pay karo:\n"
+        "{area} में {count} {skill} उपलब्ध हैं!\n\n"
+        "उनकी जानकारी पाने के लिए सिर्फ ₹{price} भुगतान करें:\n"
         "{payment_link}\n\n"
-        "(Google Pay, PhonePe, Paytm — sab chalega)\n\n"
-        "NAHI bhejo agar cancel karna hai"
+        "(Google Pay, PhonePe, Paytm — सब चलेगा)\n\n"
+        "रद्द करना हो तो NAHI भेजें"
     ),
     "english": (
         "{count} {skill}(s) available in {area}!\n\n"
@@ -172,55 +173,19 @@ EMPLOYER_CONFIRM_AND_PAY = {
 }
 
 EMPLOYER_FREE_RESULTS = {
-    "hindi": "Yeh rahi aapke area ke workers ki list:",
+    "hindi": "ये रहे आपके इलाके के वर्कर:",
     "english": "Here are workers in your area:",
     "hinglish": "Yeh rahi aapke area ke workers ki list:",
     "punjabi": "Eh rahi tere area de workers di list:",
     "marathi": "हे तुमच्या भागातील workers आहेत:",
 }
 
-EMPLOYER_NO_WORKERS = {
-    "hindi": (
-        "Sorry, abhi {area} mein koi {skill} registered nahi hai.\n"
-        "Hum jaldi aur workers add kar rahe hain.\n\n"
-        "Koi aur skill dhundhni hai? Batao ya HI bhejo main menu ke liye."
-    ),
-    "english": (
-        "Sorry, no {skill} is currently registered in {area}.\n"
-        "We're adding more workers soon.\n\n"
-        "Need a different skill? Tell me or send HI for main menu."
-    ),
-    "hinglish": (
-        "Sorry, abhi {area} mein koi {skill} registered nahi hai.\n"
-        "Hum jaldi aur workers add kar rahe hain.\n\n"
-        "Koi aur skill dhundhni hai? Batao ya HI bhejo main menu ke liye."
-    ),
-    "punjabi": (
-        "Sorry, hun {area} vich koi {skill} registered nahi hai.\n"
-        "Assi jaldi hor workers add kar rahe haan.\n\n"
-        "Hor koi skill labhnी hai? Dasso ya HI bhejo main menu layi."
-    ),
-    "marathi": (
-        "Sorry, सध्या {area} मध्ये कोणताही {skill} नोंदणीकृत नाही.\n"
-        "आम्ही लवकरच अधिक workers जोडत आहोत.\n\n"
-        "वेगळे skill हवे आहे का? सांगा किंवा main menu साठी HI पाठवा."
-    ),
-}
-
 EMPLOYER_PAYMENT_DONE = {
-    "hindi": "✅ Payment mila! Yahan hain aapke area ke workers:",
+    "hindi": "✅ पेमेंट मिल गया! ये रहे आपके इलाके के वर्कर:",
     "english": "✅ Payment received! Here are workers in your area:",
     "hinglish": "✅ Payment mila! Yahan hain aapke area ke workers:",
     "punjabi": "✅ Payment mil gaya! Eh hain tere area de workers:",
     "marathi": "✅ Payment मिळाले! हे तुमच्या भागातील workers आहेत:",
-}
-
-EMPLOYER_PAYMENT_PENDING = {
-    "hindi": "Payment abhi tak nahi mila. Link dobara:\n{payment_link}",
-    "english": "Payment not received yet. Link again:\n{payment_link}",
-    "hinglish": "Payment abhi tak nahi mila. Link dobara:\n{payment_link}",
-    "punjabi": "Payment hun tak nahi milya. Link dobara:\n{payment_link}",
-    "marathi": "Payment अद्याप मिळाले नाही. Link पुन्हा:\n{payment_link}",
 }
 
 

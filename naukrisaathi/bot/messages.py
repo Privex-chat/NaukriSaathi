@@ -245,213 +245,12 @@ RETURNING_RESULTS_EXPIRED = {
 
 # ─── Worker Registration Flow ─────────────────────────────────
 
-WORKER_ASK_NAME = {
-    "hindi": "बढ़िया! चलिए आपको रजिस्टर करते हैं।\n\nसबसे पहले, आपका नाम क्या है?",
-    "english": "Great! Let's get you registered.\n\nFirst, what is your name?",
-    "hinglish": "Badhiya! Chalo register karte hain.\n\nSabse pehle, aapka naam kya hai?",
-    "punjabi": "Badhiya! Chalo register karte haan.\n\nPehle, tera naam ki hai?",
-    "marathi": "छान! आता नोंदणी करूया.\n\nआधी, तुमचे नाव काय आहे?",
-}
-
-WORKER_ASK_SKILL = {
-    "hindi": "धन्यवाद {name} जी! 🙏\n\nआप क्या काम करते हैं? (जैसे: plumber, electrician, maid, cook, painter...)\n\nवॉइस नोट भी भेज सकते हैं।",
-    "english": "Thanks {name}! 🙏\n\nWhat work do you do? (e.g., plumber, electrician, maid, cook, painter...)\n\nYou can also send a voice note.",
-    "hinglish": "Thanks {name}! 🙏\n\nAap kya kaam karte ho? (jaise: plumber, electrician, maid, cook, painter...)\n\nVoice note bhi bhej sakte ho.",
-    "punjabi": "Shukriya {name}! 🙏\n\nTu ki kaam karda/kardi hai? (jaise: plumber, electrician, maid, cook, painter...)\n\nVoice note vi bhej sakde ho.",
-    "marathi": "धन्यवाद {name}! 🙏\n\nतुम्ही कोणते काम करता? (उदा: plumber, electrician, maid, cook, painter...)\n\nVoice note पण पाठवू शकता.",
-}
-
-WORKER_CONFIRM_SKILL = {
-    "hindi": "आपका काम: *{skill}*\n\nक्या ये सही है?\nहाँ → HA\nनहीं → NAHI",
-    "english": "Your skill: *{skill}*\n\nIs this correct?\nYes → HA\nNo → NAHI",
-    "hinglish": "Aapka kaam: *{skill}*\n\nKya ye sahi hai?\nHaan → HA\nNahi → NAHI",
-    "punjabi": "Tera kaam: *{skill}*\n\nKi eh sahi hai?\nHaan → HA\nNahi → NAHI",
-    "marathi": "तुमचे काम: *{skill}*\n\nहे बरोबर आहे का?\nहो → HA\nनाही → NAHI",
-}
-
-WORKER_ASK_MORE_SKILLS = {
-    "hindi": (
-        "क्या आप कोई और काम भी करते हैं? (Max 2 और)\n"
-        "जैसे: maid जो cooking भी करे, या electrician जो AC repair भी करे\n\n"
-        "बताओ या SKIP भेजो अगर नहीं।"
-    ),
-    "english": (
-        "Do you do any other work too? (Max 2 more)\n"
-        "e.g., maid who also cooks, or electrician who also does AC repair\n\n"
-        "Tell me or send SKIP if not."
-    ),
-    "hinglish": (
-        "Aur koi kaam bhi karte ho? (Max 2 aur)\n"
-        "Jaise: maid jo cooking bhi kare, ya electrician jo AC repair bhi kare\n\n"
-        "Batao ya SKIP bhejo agar nahi."
-    ),
-    "punjabi": (
-        "Hor koi kaam vi karda/kardi hai? (Max 2 hor)\n"
-        "Jaise: maid jo cooking vi kare, ya electrician jo AC repair vi kare\n\n"
-        "Dasso ya SKIP bhejo je nahi."
-    ),
-    "marathi": (
-        "तुम्ही आणखी कोणते काम करता? (जास्तीत जास्त 2 आणखी)\n"
-        "उदा: maid जी cooking पण करते, किंवा electrician जो AC repair पण करतो\n\n"
-        "सांगा किंवा SKIP पाठवा जर नाही."
-    ),
-}
-
-WORKER_SKILLS_ADDED = {
-    "hindi": "✅ जोड़ दिया: {skill}\n\nऔर कुछ? या SKIP भेजो।",
-    "english": "✅ Added: {skill}\n\nAnything else? Or send SKIP.",
-    "hinglish": "✅ Jod diya: {skill}\n\nAur kuch? Ya SKIP bhejo.",
-    "punjabi": "✅ Jod ditta: {skill}\n\nHor kuch? Ya SKIP bhejo.",
-    "marathi": "✅ जोडले: {skill}\n\nआणखी काही? किंवा SKIP पाठवा.",
-}
-
 WORKER_SKILLS_MAXED = {
     "hindi": "आपके 3 काम रजिस्टर हो गए: {skills}",
     "english": "You have 3 skills registered: {skills}",
     "hinglish": "Aapke 3 kaam register ho gaye: {skills}",
     "punjabi": "Tere 3 kaam register ho gaye: {skills}",
     "marathi": "तुमचे 3 कौशल्ये नोंदणी झाली: {skills}",
-}
-
-WORKER_ASK_AREA = {
-    "hindi": "आप किस इलाके / मोहल्ले में काम करते हैं?",
-    "english": "Which area / neighbourhood do you work in?",
-    "hinglish": "Aap kis area / mohalle mein kaam karte ho?",
-    "punjabi": "Tu kis area / mohalle vich kaam karda/kardi hai?",
-    "marathi": "तुम्ही कोणत्या भागात / परिसरात काम करता?",
-}
-
-WORKER_ASK_CITY = {
-    "hindi": "आपका शहर कौन सा है?",
-    "english": "Which city are you in?",
-    "hinglish": "Aapka city kaunsa hai?",
-    "punjabi": "Tera shahar kaun sa hai?",
-    "marathi": "तुमचे शहर कोणते आहे?",
-}
-
-WORKER_ASK_RADIUS = {
-    "hindi": (
-        "आप कितनी दूर तक काम करने जा सकते हैं?\n\n"
-        "1. सिर्फ अपने इलाके में (5 km)\n"
-        "2. आसपास के इलाके भी (10-15 km)\n"
-        "3. पूरे शहर में"
-    ),
-    "english": (
-        "How far can you travel for work?\n\n"
-        "1. Only my area (5 km)\n"
-        "2. Nearby areas too (10-15 km)\n"
-        "3. Anywhere in the city"
-    ),
-    "hinglish": (
-        "Kitni door tak kaam karne jaa sakte ho?\n\n"
-        "1. Sirf apne area mein (5 km)\n"
-        "2. Nearby areas bhi (10-15 km)\n"
-        "3. Poore city mein"
-    ),
-    "punjabi": (
-        "Kitni door tak kaam karne ja sakda/sakdi hai?\n\n"
-        "1. Sirf apne area vich (5 km)\n"
-        "2. Kareeb de areas vi (10-15 km)\n"
-        "3. Poore shahar vich"
-    ),
-    "marathi": (
-        "तुम्ही किती दूर काम करायला जाऊ शकता?\n\n"
-        "1. फक्त माझ्या भागात (5 km)\n"
-        "2. जवळच्या भागांमध्ये पण (10-15 km)\n"
-        "3. पूर्ण शहरात"
-    ),
-}
-
-WORKER_ASK_EXPERIENCE = {
-    "hindi": "कितने साल का अनुभव है? (सिर्फ नंबर भेजें, जैसे: 5)",
-    "english": "How many years of experience? (Just send the number, e.g., 5)",
-    "hinglish": "Kitne saal ka experience hai? (Sirf number bhejo, jaise: 5)",
-    "punjabi": "Kitne saal da experience hai? (Sirf number bhejo, jaise: 5)",
-    "marathi": "किती वर्षांचा अनुभव आहे? (फक्त नंबर पाठवा, उदा: 5)",
-}
-
-WORKER_ASK_LANGUAGES = {
-    "hindi": "आप कौन-कौन सी भाषाएं बोल सकते हैं?\n(जैसे: Hindi, English, Marathi, Punjabi)",
-    "english": "Which languages do you speak?\n(e.g., Hindi, English, Marathi, Punjabi)",
-    "hinglish": "Aap kaunsi languages bol sakte ho?\n(jaise: Hindi, English, Marathi, Punjabi)",
-    "punjabi": "Tu kaun kaun si languages bol sakda/sakdi hai?\n(jaise: Punjabi, Hindi, English)",
-    "marathi": "तुम्ही कोणत्या भाषा बोलता?\n(उदा: Marathi, Hindi, English, Punjabi)",
-}
-
-WORKER_ASK_PHOTO = {
-    "hindi": "क्या आप अपनी फोटो भेजना चाहेंगे? (वैकल्पिक)\n\nSKIP भेजें अगर नहीं भेजना।",
-    "english": "Would you like to send your photo? (Optional)\n\nSend SKIP to skip this step.",
-    "hinglish": "Apni photo bhejna chahoge? (Optional)\n\nSKIP bhejo agar nahi bhejna.",
-    "punjabi": "Apni photo bhejna chahunda/chahundi hai? (Optional)\n\nSKIP bhejo je nahi bhejna.",
-    "marathi": "तुम्हाला तुमचा फोटो पाठवायचा आहे का? (ऐच्छिक)\n\nSKIP पाठवा जर नको असेल.",
-}
-
-WORKER_REGISTRATION_COMPLETE = {
-    "hindi": (
-        "बधाई हो {name} जी! आपका रजिस्ट्रेशन हो गया!\n\n"
-        "काम: {skill}\n"
-        "इलाका: {area}, {city}\n"
-        "अनुभव: {experience} साल\n"
-        "भाषाएं: {languages}\n\n"
-        "जब भी आपके इलाके में कोई {skill} ढूंढेगा, आपका नंबर मिलेगा।\n\n"
-        "Commands:\n"
-        "• PAUSE — लिस्टिंग रोकें\n"
-        "• RESUME — लिस्टिंग चालू करें\n"
-        "• UPDATE — जानकारी बदलें\n"
-        "• STOP — प्रोफाइल हटाएं"
-    ),
-    "english": (
-        "Congratulations {name}! Registration complete!\n\n"
-        "Skill: {skill}\n"
-        "Area: {area}, {city}\n"
-        "Experience: {experience} years\n"
-        "Languages: {languages}\n\n"
-        "Whenever someone in your area searches for {skill}, they'll get your number.\n\n"
-        "Commands:\n"
-        "• PAUSE — Pause your listing\n"
-        "• RESUME — Resume your listing\n"
-        "• UPDATE — Update your info\n"
-        "• STOP — Remove your profile"
-    ),
-    "hinglish": (
-        "Badhai ho {name}! Registration complete!\n\n"
-        "Kaam: {skill}\n"
-        "Area: {area}, {city}\n"
-        "Experience: {experience} saal\n"
-        "Languages: {languages}\n\n"
-        "Jab bhi aapke area mein koi {skill} dhundhega, aapka number milega.\n\n"
-        "Commands:\n"
-        "• PAUSE — Listing rok do\n"
-        "• RESUME — Listing chalu karo\n"
-        "• UPDATE — Info badlo\n"
-        "• STOP — Profile hatao"
-    ),
-    "punjabi": (
-        "Vadhai ho {name}! Registration ho gayi!\n\n"
-        "Kaam: {skill}\n"
-        "Area: {area}, {city}\n"
-        "Experience: {experience} saal\n"
-        "Languages: {languages}\n\n"
-        "Jad vi tera area vich koi {skill} labhe, tera number milega.\n\n"
-        "Commands:\n"
-        "• PAUSE — Listing rok do\n"
-        "• RESUME — Listing chalu karo\n"
-        "• UPDATE — Info badlo\n"
-        "• STOP — Profile hatao"
-    ),
-    "marathi": (
-        "अभिनंदन {name}! नोंदणी पूर्ण झाली!\n\n"
-        "काम: {skill}\n"
-        "भाग: {area}, {city}\n"
-        "अनुभव: {experience} वर्षे\n"
-        "भाषा: {languages}\n\n"
-        "जेव्हाही तुमच्या भागात कोणी {skill} शोधेल, त्यांना तुमचा नंबर मिळेल.\n\n"
-        "Commands:\n"
-        "• PAUSE — नोंदणी थांबवा\n"
-        "• RESUME — नोंदणी सुरू करा\n"
-        "• UPDATE — माहिती बदला\n"
-        "• STOP — Profile काढून टाका"
-    ),
 }
 
 WORKER_SKILL_RETRY = {
@@ -490,165 +289,10 @@ WORKER_ALREADY_REGISTERED = {
     ),
 }
 
-# ─── Disambiguation Menu ───────────────────────────────────────
-
-DISAMBIGUATION_HEADER = {
-    "hindi": "भाई कौनसा काम करते हो? चुनें:",
-    "english": "Which type of work do you do? Choose:",
-    "hinglish": "Bhai kaunsa kaam karte ho? Choose karo:",
-    "punjabi": "Yaar ki kaam karda/kardi hai? Choose karo:",
-    "marathi": "भाऊ, कोणते काम करतो/करतो? निवडा:",
-}
-
-DISAMBIGUATION_OTHER = {
-    "hindi": "कुछ और — बताओ क्या करते हो",
-    "english": "Something else — tell me what you do",
-    "hinglish": "Kuch aur — batao kya karte ho",
-    "punjabi": "Hor kuch — dasso ki karda/kardi hai",
-    "marathi": "आणखी काही — सांगा तुम्ही काय करता",
-}
-
 # ─── Employer Search Flow ──────────────────────────────────────
 
-EMPLOYER_ASK_SKILL = {
-    "hindi": "आपको किस तरह का वर्कर चाहिए?\n(जैसे: plumber, electrician, maid, cook, painter...)",
-    "english": "What kind of worker do you need?\n(e.g., plumber, electrician, maid, cook, painter...)",
-    "hinglish": "Aapko kis type ka worker chahiye?\n(jaise: plumber, electrician, maid, cook, painter...)",
-    "punjabi": "Tenu kis tarah da worker chahida hai?\n(jaise: plumber, electrician, maid, cook, painter...)",
-    "marathi": "तुम्हाला कोणत्या प्रकारचा worker हवा आहे?\n(उदा: plumber, electrician, maid, cook, painter...)",
-}
-
-EMPLOYER_ASK_AREA = {
-    "hindi": "किस इलाके / मोहल्ले में चाहिए?",
-    "english": "Which area / neighbourhood do you need them in?",
-    "hinglish": "Kis area / mohalle mein chahiye?",
-    "punjabi": "Kis area / mohalle vich chahida hai?",
-    "marathi": "कोणत्या भागात / परिसरात हवे आहे?",
-}
-
-EMPLOYER_ASK_CITY = {
-    "hindi": "कौन से शहर में? (जैसे: Chandigarh, Dera Bassi, Mohali...)",
-    "english": "Which city? (e.g., Chandigarh, Dera Bassi, Mohali...)",
-    "hinglish": "Kaunse city mein? (jaise: Chandigarh, Dera Bassi, Mohali...)",
-    "punjabi": "Kaun se shahar vich? (jaise: Chandigarh, Dera Bassi, Mohali...)",
-    "marathi": "कोणत्या शहरात? (उदा: Chandigarh, Pune, Mumbai, Nashik...)",
-}
-
-EMPLOYER_CONFIRM_SEARCH = {
-    "hindi": "समझ गया! {area} में {skill} ढूंढ रहे हो?\n\nConfirm करें: HA / NAHI",
-    "english": "Got it! Looking for {skill} in {area}?\n\nConfirm: HA / NAHI",
-    "hinglish": "Samajh gaya! {area} mein {skill} dhundh rahe ho?\n\nConfirm karo: HA / NAHI",
-    "punjabi": "Samajh gaya! {area} vich {skill} labh rahe ho?\n\nConfirm karo: HA / NAHI",
-    "marathi": "समजले! {area} मध्ये {skill} शोधत आहात?\n\nConfirm करा: HA / NAHI",
-}
-
-EMPLOYER_ASK_LANGUAGE_PREF = {
-    "hindi": (
-        "Optional: Kya aap kisi khaas language bolne wale worker chahte ho?\n\n"
-        "1. Koi bhi chalega\n"
-        "2. Hindi\n"
-        "3. English\n"
-        "4. Punjabi\n"
-        "5. Marathi\n"
-        "6. Koi aur — type karo"
-    ),
-    "english": (
-        "Optional: Would you prefer a worker who speaks a specific language?\n\n"
-        "1. Any language is fine\n"
-        "2. Hindi\n"
-        "3. English\n"
-        "4. Punjabi\n"
-        "5. Marathi\n"
-        "6. Other — type it"
-    ),
-    "hinglish": (
-        "Optional: Kya aap kisi specific language bolne wale worker chahte ho?\n\n"
-        "1. Koi bhi chalega\n"
-        "2. Hindi\n"
-        "3. English\n"
-        "4. Punjabi\n"
-        "5. Marathi\n"
-        "6. Koi aur — type karo"
-    ),
-    "punjabi": (
-        "Optional: Ki tu koi specific language bolne vale worker chahunda/chahundi hai?\n\n"
-        "1. Koi vi chalega\n"
-        "2. Punjabi\n"
-        "3. Hindi\n"
-        "4. English\n"
-        "5. Marathi\n"
-        "6. Hor koi — type karo"
-    ),
-    "marathi": (
-        "Optional: तुम्हाला एखाद्या विशिष्ट भाषेचा worker हवा आहे का?\n\n"
-        "1. कोणतीही भाषा चालेल\n"
-        "2. Marathi\n"
-        "3. Hindi\n"
-        "4. English\n"
-        "5. Punjabi\n"
-        "6. इतर — टाइप करा"
-    ),
-}
-
-EMPLOYER_PAYMENT_PROMPT = {
-    "hindi": (
-        "{count} {skill} available hain aapke area mein!\n\n"
-        "Unki details paane ke liye sirf ₹{price} pay karo:\n"
-        "{payment_link}\n\n"
-        "(Google Pay, PhonePe, Paytm — sab chalega)"
-    ),
-    "english": (
-        "{count} {skill}(s) available in your area!\n\n"
-        "Pay just ₹{price} to get their contact details:\n"
-        "{payment_link}\n\n"
-        "(Google Pay, PhonePe, Paytm — all accepted)"
-    ),
-    "hinglish": (
-        "{count} {skill} available hain aapke area mein!\n\n"
-        "Unki details paane ke liye sirf ₹{price} pay karo:\n"
-        "{payment_link}\n\n"
-        "(Google Pay, PhonePe, Paytm — sab chalega)"
-    ),
-    "punjabi": (
-        "{count} {skill} tere area vich available hain!\n\n"
-        "Unna di details laen lyi sirf ₹{price} pay karo:\n"
-        "{payment_link}\n\n"
-        "(Google Pay, PhonePe, Paytm — sab chalega)"
-    ),
-    "marathi": (
-        "तुमच्या भागात {count} {skill} उपलब्ध आहेत!\n\n"
-        "त्यांचे details मिळवण्यासाठी फक्त ₹{price} pay करा:\n"
-        "{payment_link}\n\n"
-        "(Google Pay, PhonePe, Paytm — सर्व स्वीकारले जातात)"
-    ),
-}
-
-EMPLOYER_FREE_SEARCH = {
-    "hindi": "Aaj free hai! Yeh rahi aapke area ke workers ki list:",
-    "english": "It's free today! Here are the workers in your area:",
-    "hinglish": "Aaj free hai! Yeh rahi aapke area ke workers ki list:",
-    "punjabi": "Aaj free hai! Eh rahi tere area de workers di list:",
-    "marathi": "आज मोफत आहे! हे तुमच्या भागातील workers आहेत:",
-}
-
-EMPLOYER_NO_WORKERS = {
-    "hindi": "माफ कीजिए, अभी आपके इलाके में कोई {skill} registered नहीं है। हम जल्दी ही और वर्कर्स जोड़ रहे हैं।",
-    "english": "Sorry, no {skill} is currently registered in your area. We're adding more workers soon.",
-    "hinglish": "Sorry, abhi aapke area mein koi {skill} registered nahi hai. Hum jaldi aur workers add kar rahe hain.",
-    "punjabi": "Maafi, hun tere area vich koi {skill} registered nahi hai. Assi jaldi hor workers add kar rahe haan.",
-    "marathi": "माफ करा, सध्या तुमच्या भागात कोणताही {skill} नोंदणीकृत नाही. आम्ही लवकरच अधिक workers जोडत आहोत.",
-}
-
-EMPLOYER_PAYMENT_SUCCESS = {
-    "hindi": "✅ Payment mila! Yahan hain aapke area ke workers:",
-    "english": "✅ Payment received! Here are workers in your area:",
-    "hinglish": "✅ Payment mila! Yahan hain aapke area ke workers:",
-    "punjabi": "✅ Payment mil gaya! Eh hain tere area de workers:",
-    "marathi": "✅ Payment मिळाले! हे तुमच्या भागातील workers आहेत:",
-}
-
 EMPLOYER_PAYMENT_PENDING = {
-    "hindi": "Payment abhi tak nahi mila. Kya aapne pay kiya? Link dobara:\n{payment_link}",
+    "hindi": "पेमेंट अभी तक नहीं मिला। क्या आपने पेमेंट किया? लिंक दोबारा:\n{payment_link}",
     "english": "Payment not yet received. Did you pay? Here's the link again:\n{payment_link}",
     "hinglish": "Payment abhi tak nahi mila. Kya aapne pay kiya? Link dobara:\n{payment_link}",
     "punjabi": "Payment hun tak nahi milya. Ki tune pay kita? Link dobara:\n{payment_link}",
@@ -766,14 +410,6 @@ GENERIC_ERROR = {
     "hinglish": "Sorry, kuch gadbad ho gayi. Dobara try karo.",
     "punjabi": "Maafi, kuch gadbad ho gayi. Dobara try karo.",
     "marathi": "माफ करा, काहीतरी चुकले. कृपया पुन्हा प्रयत्न करा.",
-}
-
-UNKNOWN_COMMAND = {
-    "hindi": "मुझे समझ नहीं आया। कृपया Hi भेजें शुरू करने के लिए।",
-    "english": "I didn't understand that. Please send Hi to start.",
-    "hinglish": "Mujhe samajh nahi aaya. Hi bhejo start karne ke liye.",
-    "punjabi": "Mujhe samajh nahi aaya. Hi bhejo shuru karan lyi.",
-    "marathi": "मला समजले नाही. सुरू करण्यासाठी Hi पाठवा.",
 }
 
 # ─── Daily LLM Budget Cutoff ───────────────────────────────────
@@ -1186,10 +822,10 @@ EMPLOYER_FOLLOWUP_RETRY_REPLY = {
 
 REPORT_PICK_EMPLOYER = {
     "hindi": (
-        "किसको report करना है? Recent employers jinhe aapka number mila:\n\n"
+        "किसकी शिकायत (report) करनी है? हाल के employers जिन्हें आपका नंबर मिला:\n\n"
         "{options}\n\n"
-        "Number bhejo (jaise 1), ya us aadmi ka poora phone number bhejo.\n"
-        "Cancel karna hai? *NAHI* bhejo."
+        "लिस्ट का नंबर भेजें (जैसे 1), या उनका पूरा फोन नंबर भेजें।\n"
+        "रद्द करना है? *NAHI* भेजें।"
     ),
     "english": (
         "Who do you want to report? Recent employers who got your number:\n\n"
@@ -1219,9 +855,9 @@ REPORT_PICK_EMPLOYER = {
 
 REPORT_NO_LEADS = {
     "hindi": (
-        "Recent employers ki list nahi mili.\n"
-        "Jisko report karna hai uska poora phone number bhejo "
-        "(call aane wala number), ya *NAHI* bhejo cancel karne ke liye."
+        "हाल के employers की लिस्ट नहीं मिली।\n"
+        "जिसकी शिकायत करनी है उसका पूरा फोन नंबर भेजें "
+        "(जिस नंबर से कॉल आया था), या रद्द करने के लिए *NAHI* भेजें।"
     ),
     "english": (
         "No recent employers found on your profile.\n"
@@ -1247,8 +883,8 @@ REPORT_NO_LEADS = {
 
 REPORT_ASK_REASON = {
     "hindi": (
-        "क्या हुआ? Thoda batao (galat baat, dhamki, paise nahi diye, etc.)\n\n"
-        "Ya *SKIP* bhejo bina bataye report karne ke liye."
+        "क्या हुआ? थोड़ा बताएं (गलत व्यवहार, धमकी, पैसे नहीं दिए, आदि)\n\n"
+        "या बिना बताए शिकायत दर्ज करने के लिए *SKIP* भेजें।"
     ),
     "english": (
         "What happened? Tell us briefly (misbehaviour, threats, unpaid work, etc.)\n\n"
@@ -1270,9 +906,9 @@ REPORT_ASK_REASON = {
 
 REPORT_SAVED = {
     "hindi": (
-        "✅ Report darj ho gayi. Hamari team dekhegi.\n"
-        "Baar-baar report hone wale employers ko service band kar di jaati hai.\n\n"
-        "Aapki himmat ke liye dhanyavaad. 🙏"
+        "✅ शिकायत दर्ज हो गई। हमारी टीम इसकी जांच करेगी।\n"
+        "बार-बार शिकायत होने वाले employers की सेवा बंद कर दी जाती है।\n\n"
+        "आवाज़ उठाने के लिए धन्यवाद। 🙏"
     ),
     "english": (
         "✅ Report recorded. Our team will review it.\n"
@@ -1297,7 +933,7 @@ REPORT_SAVED = {
 }
 
 REPORT_CANCELLED = {
-    "hindi": "ठीक है, report cancel. *HI* bhejo menu ke liye.",
+    "hindi": "ठीक है, शिकायत रद्द हो गई। मेनू के लिए *HI* भेजें।",
     "english": "Okay, report cancelled. Send *HI* for the menu.",
     "hinglish": "Theek hai, report cancel. *HI* bhejo menu ke liye.",
     "punjabi": "Theek hai, report cancel. *HI* bhejo menu layi.",
@@ -1306,8 +942,8 @@ REPORT_CANCELLED = {
 
 EMPLOYER_BLOCKED = {
     "hindi": (
-        "माफ कीजिए, यह service अभी आपके number के लिए उपलब्ध नहीं है।\n"
-        "अगर आपको लगता है कि यह गलती है, तो humein contact karein."
+        "माफ कीजिए, यह सेवा अभी आपके नंबर के लिए उपलब्ध नहीं है।\n"
+        "अगर आपको लगता है कि यह गलती है, तो हमसे संपर्क करें।"
     ),
     "english": (
         "Sorry, this service is currently not available for your number.\n"
@@ -1368,7 +1004,7 @@ WORKER_MEDIA_ASK = {
 }
 
 WORKER_MEDIA_PHOTO_SAVED = {
-    "hindi": "✅ Photo save ho gayi! Voice note bhi bhej sakte ho, ya *SKIP* bhejo.",
+    "hindi": "✅ फोटो सेव हो गई! वॉइस नोट भी भेज सकते हो, या *SKIP* भेजें।",
     "english": "✅ Photo saved! You can also send a voice note, or send *SKIP*.",
     "hinglish": "✅ Photo save ho gayi! Voice note bhi bhej sakte ho, ya *SKIP* bhejo.",
     "punjabi": "✅ Photo save ho gayi! Voice note vi bhej sakde ho, ya *SKIP* bhejo.",
@@ -1376,7 +1012,7 @@ WORKER_MEDIA_PHOTO_SAVED = {
 }
 
 WORKER_MEDIA_VOICE_SAVED = {
-    "hindi": "✅ Voice intro save ho gaya! Photo bhi bhej sakte ho, ya *SKIP* bhejo.",
+    "hindi": "✅ वॉइस परिचय सेव हो गया! फोटो भी भेज सकते हो, या *SKIP* भेजें।",
     "english": "✅ Voice intro saved! You can also send a photo, or send *SKIP*.",
     "hinglish": "✅ Voice intro save ho gaya! Photo bhi bhej sakte ho, ya *SKIP* bhejo.",
     "punjabi": "✅ Voice intro save ho gaya! Photo vi bhej sakde ho, ya *SKIP* bhejo.",
@@ -1384,7 +1020,7 @@ WORKER_MEDIA_VOICE_SAVED = {
 }
 
 WORKER_MEDIA_DONE = {
-    "hindi": "Ho gaya! Aapki profile taiyaar hai. *HI* bhejo menu ke liye.",
+    "hindi": "हो गया! आपकी प्रोफ़ाइल तैयार है। मेनू के लिए *HI* भेजें।",
     "english": "Done! Your profile is ready. Send *HI* for the menu.",
     "hinglish": "Ho gaya! Aapki profile taiyaar hai. *HI* bhejo menu ke liye.",
     "punjabi": "Ho gaya! Teri profile taiyaar hai. *HI* bhejo menu layi.",
@@ -1500,8 +1136,8 @@ WORKER_MEDIA_KEPT_OLD = {
 
 WORKER_MEDIA_LIMIT = {
     "hindi": (
-        "आज के लिए photo/voice uploads की limit ho gayi. "
-        "कल दोबारा try करें। 🙏"
+        "आज के लिए फोटो/वॉइस अपलोड की सीमा पूरी हो गई है। "
+        "कृपया कल दोबारा कोशिश करें। 🙏"
     ),
     "english": (
         "You've reached today's photo/voice upload limit. "
@@ -1525,13 +1161,13 @@ WORKER_MEDIA_LIMIT = {
 
 VERIFY_ASK_ID = {
     "hindi": (
-        "*Verified badge* ke liye:\n\n"
-        "Apne kisi ek ID ki *saaf photo* bhejo:\n"
-        "• Aadhaar card\n• Voter ID\n• Driving licence\n\n"
-        "Aapki ID sirf hamari team dekhegi — kisi employer ko nahi "
-        "dikhai jayegi. Verified hone ke baad aapko ✅ badge milega aur "
-        "search mein upar dikhoge.\n\n"
-        "Cancel karna hai? *NAHI* bhejo."
+        "*Verified बैज* के लिए:\n\n"
+        "अपने किसी एक पहचान पत्र की *साफ़ फोटो* भेजें:\n"
+        "• आधार कार्ड\n• वोटर ID\n• ड्राइविंग लाइसेंस\n\n"
+        "आपकी ID सिर्फ हमारी टीम देखेगी — किसी employer को नहीं "
+        "दिखाई जाएगी। वेरिफाई होने के बाद आपको ✅ बैज मिलेगा और "
+        "आप सर्च में ऊपर दिखेंगे।\n\n"
+        "रद्द करना है? *NAHI* भेजें।"
     ),
     "english": (
         "To get your *Verified badge*:\n\n"
@@ -1572,8 +1208,8 @@ VERIFY_ASK_ID = {
 
 VERIFY_RECEIVED = {
     "hindi": (
-        "✅ ID mil gayi! Hamari team 1-2 din mein check karegi.\n"
-        "Verified hote hi aapko message aa jayega. 🙏"
+        "✅ ID मिल गई! हमारी टीम 1-2 दिन में जांच करेगी।\n"
+        "वेरिफाई होते ही आपको मैसेज आ जाएगा। 🙏"
     ),
     "english": (
         "✅ ID received! Our team will check it within 1-2 days.\n"
@@ -1594,7 +1230,7 @@ VERIFY_RECEIVED = {
 }
 
 VERIFY_ALREADY_VERIFIED = {
-    "hindi": "✅ Aap pehle se hi verified ho! Badge aapki profile par hai.",
+    "hindi": "✅ आप पहले से ही वेरिफाई हैं! बैज आपकी प्रोफ़ाइल पर है।",
     "english": "✅ You're already verified! The badge is on your profile.",
     "hinglish": "✅ Aap pehle se hi verified ho! Badge aapki profile par hai.",
     "punjabi": "✅ Tu pehla ton hi verified hai! Badge teri profile te hai.",
@@ -1602,7 +1238,7 @@ VERIFY_ALREADY_VERIFIED = {
 }
 
 VERIFY_ALREADY_PENDING = {
-    "hindi": "Aapki ID check ho rahi hai. 1-2 din mein result aa jayega.",
+    "hindi": "आपकी ID की जांच चल रही है। 1-2 दिन में परिणाम मिल जाएगा।",
     "english": "Your ID is being checked. You'll hear back in 1-2 days.",
     "hinglish": "Aapki ID check ho rahi hai. 1-2 din mein result aa jayega.",
     "punjabi": "Teri ID check ho rahi hai. 1-2 din vich result aa javega.",
@@ -1610,7 +1246,7 @@ VERIFY_ALREADY_PENDING = {
 }
 
 VERIFY_NEED_IMAGE = {
-    "hindi": "ID ki *photo* bhejo (image), ya *NAHI* bhejo cancel karne ke liye.",
+    "hindi": "कृपया ID की *फोटो* भेजें (image), या रद्द करने के लिए *NAHI* भेजें।",
     "english": "Please send a *photo* of your ID (image), or send *NAHI* to cancel.",
     "hinglish": "ID ki *photo* bhejo (image), ya *NAHI* bhejo cancel karne ke liye.",
     "punjabi": "ID di *photo* bhejo (image), ya *NAHI* bhejo cancel karan layi.",
@@ -1619,9 +1255,9 @@ VERIFY_NEED_IMAGE = {
 
 VERIFY_APPROVED_NOTIFY = {
     "hindi": (
-        "Mubarak ho! Aap ab *NaukriSaathi Verified* ✅ ho!\n\n"
-        "Ab aap search results mein upar dikhoge aur woh employers bhi "
-        "aapko dekh payenge jo sirf verified workers chahte hain."
+        "बधाई हो! आप अब *NaukriSaathi Verified* ✅ हैं!\n\n"
+        "अब आप सर्च परिणामों में ऊपर दिखेंगे और वे employers भी "
+        "आपको देख पाएंगे जो सिर्फ वेरिफाइड वर्कर चाहते हैं।"
     ),
     "english": (
         "Congratulations! You are now *NaukriSaathi Verified* ✅!\n\n"
@@ -1647,10 +1283,10 @@ VERIFY_APPROVED_NOTIFY = {
 
 VERIFY_REJECTED_NOTIFY = {
     "hindi": (
-        "Maaf kijiye, aapki ID verify nahi ho payi.\n"
-        "Photo saaf nahi thi ya details match nahi hui.\n\n"
-        "*VERIFY* bhejo dobara try karne ke liye — saaf roshni mein "
-        "photo lena."
+        "माफ कीजिए, आपकी ID वेरिफाई नहीं हो पाई।\n"
+        "फोटो साफ़ नहीं थी या जानकारी मेल नहीं खाई।\n\n"
+        "दोबारा कोशिश करने के लिए *VERIFY* भेजें — साफ़ रोशनी में "
+        "फोटो लें।"
     ),
     "english": (
         "Sorry, we couldn't verify your ID.\n"
@@ -1681,9 +1317,9 @@ VERIFY_REJECTED_NOTIFY = {
 
 NOTIFY_WORKER_JOINED = {
     "hindi": (
-        "Khushkhabri! Aapne {area} mein *{skill}* ke liye poochha tha — "
-        "ab ek {skill} register ho gaya hai!\n\n"
-        "*HI* bhejo aur search karo unka number paane ke liye."
+        "खुशखबरी! आपने {area} में *{skill}* के लिए पूछा था — "
+        "अब एक {skill} रजिस्टर हो गया है!\n\n"
+        "उनका नंबर पाने के लिए *HI* भेजें और सर्च करें।"
     ),
     "english": (
         "Good news! You asked about a *{skill}* in {area} — "
@@ -1711,9 +1347,9 @@ NOTIFY_WORKER_JOINED = {
 
 RATE_PICK_WORKER = {
     "hindi": (
-        "Badhiya! Kaunsa worker aapke kaam aaya?\n\n"
+        "बढ़िया! कौन सा वर्कर आपके काम आया?\n\n"
         "{worker_list}\n\n"
-        "Number bhejo (jaise 1) — ya *SKIP* agar nahi batana."
+        "नंबर भेजें (जैसे 1) — या नहीं बताना हो तो *SKIP* भेजें।"
     ),
     "english": (
         "Great! Which worker did you hire?\n\n"
@@ -1739,10 +1375,10 @@ RATE_PICK_WORKER = {
 
 RATE_ASK_SCORE = {
     "hindi": (
-        "{name} ka kaam kaisa tha?\n\n"
-        "1 se 5 mein rating do:\n"
-        "5 = bahut badhiya ⭐⭐⭐⭐⭐\n"
-        "1 = bahut kharab ⭐"
+        "{name} का काम कैसा था?\n\n"
+        "1 से 5 में रेटिंग दें:\n"
+        "5 = बहुत बढ़िया ⭐⭐⭐⭐⭐\n"
+        "1 = बहुत खराब ⭐"
     ),
     "english": (
         "How was {name}'s work?\n\n"
@@ -1772,9 +1408,9 @@ RATE_ASK_SCORE = {
 
 RATE_THANKS = {
     "hindi": (
-        "🙏 Shukriya! Aapki rating se doosre logo ko sahi worker "
-        "chunne mein madad milegi.\n\n"
-        "Jab bhi koi aur worker chahiye, *HI* bhej dena."
+        "🙏 धन्यवाद! आपकी रेटिंग से दूसरे लोगों को सही वर्कर "
+        "चुनने में मदद मिलेगी।\n\n"
+        "जब भी कोई और वर्कर चाहिए, *HI* भेज दें।"
     ),
     "english": (
         "🙏 Thank you! Your rating helps others pick the right worker.\n\n"
@@ -1794,6 +1430,74 @@ RATE_THANKS = {
         "🙏 धन्यवाद! तुमच्या rating मुळे इतरांना योग्य worker "
         "निवडण्यात मदत होईल.\n\n"
         "जेव्हाही आणखी worker हवा असेल, *HI* पाठवा."
+    ),
+}
+
+# ─── Worker Inactivity Pings (scripts/ping_workers.py) ────────
+
+PING_MESSAGE = {
+    "hindi": (
+        "नमस्ते {name} जी 👋\n"
+        "आप NaukriSaathi में रजिस्टर्ड हैं।\n"
+        "अगर आप अभी भी काम के लिए उपलब्ध हैं, तो *ACTIVE* भेजें।\n"
+        "अगर नहीं, तो *PAUSE* भेजें।\n\n"
+        "(3 दिन में जवाब न मिलने पर आपकी लिस्टिंग अपने-आप pause हो जाएगी।)"
+    ),
+    "english": (
+        "Hello {name} 👋\n"
+        "You are registered on NaukriSaathi.\n"
+        "If you're still available for work, reply *ACTIVE*.\n"
+        "If not, reply *PAUSE*.\n\n"
+        "(If there's no reply in 3 days, your listing will be paused automatically.)"
+    ),
+    "hinglish": (
+        "Namaste {name} 👋\n"
+        "Aap NaukriSaathi mein registered hain.\n"
+        "Agar aap abhi bhi kaam ke liye available hain, to *ACTIVE* bhejein.\n"
+        "Agar nahi, to *PAUSE* bhejein.\n\n"
+        "(If no reply in 3 days, your listing will be paused automatically.)"
+    ),
+    "punjabi": (
+        "Sat Sri Akal {name} ji 👋\n"
+        "Tusi NaukriSaathi vich registered ho.\n"
+        "Je tusi haje vi kaam layi available ho, taan *ACTIVE* bhejo.\n"
+        "Je nahi, taan *PAUSE* bhejo.\n\n"
+        "(Je 3 dinaan vich jawab na milya, tuhadi listing apne-aap pause ho javegi.)"
+    ),
+    "marathi": (
+        "नमस्कार {name} 👋\n"
+        "तुम्ही NaukriSaathi मध्ये registered आहात.\n"
+        "तुम्ही अजूनही कामासाठी उपलब्ध असल्यास *ACTIVE* पाठवा.\n"
+        "नसल्यास *PAUSE* पाठवा.\n\n"
+        "(3 दिवसांत उत्तर न मिळाल्यास तुमची listing आपोआप pause केली जाईल.)"
+    ),
+}
+
+AUTOPAUSE_MESSAGE = {
+    "hindi": (
+        "नमस्ते {name} जी,\n"
+        "कोई जवाब न मिलने के कारण आपकी NaukriSaathi लिस्टिंग अभी रोक (pause) दी गई है।\n"
+        "काम के लिए फिर से चालू करने के लिए कभी भी *RESUME* भेजें।"
+    ),
+    "english": (
+        "Hello {name},\n"
+        "Since we didn't hear back, your NaukriSaathi listing has been paused.\n"
+        "Send *RESUME* anytime to make it active again."
+    ),
+    "hinglish": (
+        "Namaste {name},\n"
+        "Koi reply na milne ki wajah se aapki NaukriSaathi listing pause kar di gayi hai.\n"
+        "Dobara chalu karne ke liye kabhi bhi *RESUME* bhejein."
+    ),
+    "punjabi": (
+        "Sat Sri Akal {name} ji,\n"
+        "Jawab na milan kar ke tuhadi NaukriSaathi listing pause kar ditti gayi hai.\n"
+        "Dobara chalu karan layi kade vi *RESUME* bhejo."
+    ),
+    "marathi": (
+        "नमस्कार {name},\n"
+        "उत्तर न मिळाल्यामुळे तुमची NaukriSaathi listing सध्या pause केली आहे.\n"
+        "पुन्हा सुरू करण्यासाठी कधीही *RESUME* पाठवा."
     ),
 }
 

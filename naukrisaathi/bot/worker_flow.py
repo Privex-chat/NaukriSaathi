@@ -233,7 +233,7 @@ WORKER_SKILL_UNCLEAR = {
     "english": "Which type of work do you do? Choose:",
     "hinglish": "Bhai kaunsa kaam karte ho? Choose karo:",
     "punjabi": "Yaar ki kaam karda/kardi hai? Choose karo:",
-    "marathi": "भाऊ, कोणते काम करतो/करतो? निवडा:",
+    "marathi": "भाऊ, कोणते काम करतो/करते? निवडा:",
 }
 
 
@@ -388,7 +388,7 @@ async def _route_after_extraction(phone: str, temp_data: dict) -> None:
         }, lang))
     if not has_gender:
         missing_nice.append(get_message({
-            "hindi": "male ya female (M/F)",
+            "hindi": "पुरुष या महिला (M/F)",
             "english": "male or female (M/F)",
             "hinglish": "male ya female (M/F)",
             "punjabi": "male ya female (M/F)",
@@ -619,31 +619,23 @@ async def handle_worker_confirm(phone: str, text: str, temp_data: dict) -> None:
     except Exception:
         extracted = {}
 
-    changed = False
     if extracted.get("name"):
         temp_data["name"] = extracted["name"]
-        changed = True
     if extracted.get("canonical_skill"):
         resolved = resolve_skill(extracted["canonical_skill"])
         if resolved:
             temp_data["canonical_skill"] = resolved
             temp_data["skill_raw"] = extracted.get("skill_raw", cleaned)
-            changed = True
     if extracted.get("area"):
         temp_data["area"] = extracted["area"]
-        changed = True
     if extracted.get("city"):
         temp_data["city"] = extracted["city"]
-        changed = True
     if extracted.get("experience_years") is not None:
         temp_data["experience_years"] = extracted["experience_years"]
-        changed = True
     if extracted.get("languages"):
         temp_data["languages"] = extracted["languages"]
-        changed = True
     if extracted.get("gender") in ("male", "female"):
         temp_data["gender"] = extracted["gender"]
-        changed = True
 
     await _show_confirmation(phone, temp_data)
 
