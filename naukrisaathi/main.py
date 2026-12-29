@@ -62,7 +62,7 @@ class Settings(BaseSettings):
     groq_api_key: str = ""
     groq_model: str = "openai/gpt-oss-120b"
     groq_whisper_model: str = "whisper-large-v3"
-    groq_reasoning_effort: str = "low"
+    groq_reasoning_effort: str = "medium"
     anthropic_api_key: str = ""
 
     # Admin

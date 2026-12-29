@@ -17,7 +17,7 @@ _api_key: str | None = None
 BASE_URL = "https://api.groq.com/openai/v1"
 DEFAULT_MODEL = "openai/gpt-oss-120b"
 DEFAULT_WHISPER_MODEL = "whisper-large-v3"
-DEFAULT_REASONING_EFFORT = "low"
+DEFAULT_REASONING_EFFORT = "medium"
 _VALID_REASONING_EFFORTS = {"low", "medium", "high"}
 
 _model: str = DEFAULT_MODEL
