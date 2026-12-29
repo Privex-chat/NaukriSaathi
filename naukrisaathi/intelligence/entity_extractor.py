@@ -1,6 +1,6 @@
 """
 Entity extraction and intent detection.
-Primary: Groq LLM (llama-3.3-70b-versatile).
+Primary: Groq LLM (default: openai/gpt-oss-120b).
 Fallback: Claude API — used when Groq returns low confidence or raises an exception.
 
 Key invariant: area and city are ALWAYS returned in English/Roman script
@@ -176,7 +176,7 @@ async def extract_entities(message: str) -> dict:
     except Exception as e:
         log_warning(logger, "Groq entity extraction failed", error=str(e))
 
-    if extracted is None or extracted.get("confidence") == "low":
+    if (extracted is None or extracted.get("confidence") == "low") and claude_client.is_configured():
         try:
             charge_current_llm_budget()
         except Exception:
@@ -257,7 +257,7 @@ async def extract_employer_query(message: str) -> dict:
     except Exception as e:
         log_warning(logger, "Groq employer extraction failed", error=str(e))
 
-    if extracted is None or extracted.get("confidence") == "low":
+    if (extracted is None or extracted.get("confidence") == "low") and claude_client.is_configured():
         try:
             charge_current_llm_budget()
         except Exception:

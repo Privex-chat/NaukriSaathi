@@ -42,7 +42,7 @@ flowchart LR
 | Integrations | `integrations/whatsapp.py` | Abstract over Evolution / Meta |
 | Integrations | `integrations/evolution_client.py` | Phase 1 WhatsApp (self-hosted) |
 | Integrations | `integrations/meta_client.py` | Phase 2 WhatsApp Business Cloud API |
-| Integrations | `integrations/groq_client.py` | llama-3.3-70b + whisper-large-v3 |
+| Integrations | `integrations/groq_client.py` | `openai/gpt-oss-120b` + `whisper-large-v3` |
 | Integrations | `integrations/claude_client.py` | Anthropic fallback |
 | Integrations | `integrations/razorpay_client.py` | Payment links + signature verification |
 | Admin | `admin/routes.py` | Basic-auth dashboard, CRUD, analytics |
@@ -163,7 +163,7 @@ The `match_workers` RPC lives in `schema.sql`. It does the skill filter, city IL
 |---|---|---|
 | **Evolution API** (self-hosted) | Free WhatsApp gateway for Phase 1 launch (no business account needed) | Falls back to Meta mode if configured |
 | **Meta Cloud API** | Official WhatsApp Business (Phase 2) | No fallback — if Meta is down, users can't reach us |
-| **Groq** | Primary LLM (`llama-3.3-70b-versatile`) + Whisper transcription | Claude takes over entity extraction; voice falls back to local Whisper |
+| **Groq** | Primary LLM (`openai/gpt-oss-120b`, configurable via `GROQ_MODEL`) + Whisper transcription | Optional Claude fallback if `ANTHROPIC_API_KEY` is set; voice falls back to local Whisper |
 | **Claude** (`claude-sonnet-4-6`) | LLM fallback — only called when Groq fails or returns `confidence=low` | If both fail, we return a default empty extraction and continue |
 | **Razorpay** | Payment links for ₹20 search fee | Payment failure does not block registration; search is retried on callback |
 | **Nominatim (OSM)** | Free geocoding for area/city → lat/lng | Geo filtering is skipped if geocoding returns None — not a hard failure |

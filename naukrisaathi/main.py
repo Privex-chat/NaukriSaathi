@@ -60,6 +60,9 @@ class Settings(BaseSettings):
 
     # AI
     groq_api_key: str = ""
+    groq_model: str = "openai/gpt-oss-120b"
+    groq_whisper_model: str = "whisper-large-v3"
+    groq_reasoning_effort: str = "low"
     anthropic_api_key: str = ""
 
     # Admin
@@ -146,7 +149,12 @@ async def lifespan(app: FastAPI):
     # Init AI clients
     from integrations.groq_client import init_groq
     from integrations.claude_client import init_claude
-    init_groq(settings.groq_api_key)
+    init_groq(
+        settings.groq_api_key,
+        model=settings.groq_model,
+        whisper_model=settings.groq_whisper_model,
+        reasoning_effort=settings.groq_reasoning_effort,
+    )
     init_claude(settings.anthropic_api_key)
 
     # Init Admin — pass app_env so the badge renders correctly in every environment

@@ -18,10 +18,18 @@ CLAUDE_MODEL = "claude-sonnet-4-6"
 
 
 def init_claude(api_key: str):
-    """Initialise Claude with API key."""
+    """Initialise Claude with API key (empty string disables fallback)."""
     global _api_key
-    _api_key = api_key
-    log_info(logger, "Claude client initialised")
+    _api_key = (api_key or "").strip() or None
+    if _api_key:
+        log_info(logger, "Claude client initialised")
+    else:
+        log_info(logger, "Claude client disabled (no ANTHROPIC_API_KEY)")
+
+
+def is_configured() -> bool:
+    """True when an Anthropic API key is configured."""
+    return bool(_api_key)
 
 
 async def chat_completion(system_prompt: str, user_message: str,
@@ -50,7 +58,15 @@ async def chat_completion(system_prompt: str, user_message: str,
     }
     async with httpx.AsyncClient(timeout=30.0) as client:
         response = await client.post(BASE_URL, headers=headers, json=payload)
-        response.raise_for_status()
+        if response.status_code >= 400:
+            log_error(
+                logger,
+                "Claude chat completion HTTP error",
+                model=CLAUDE_MODEL,
+                status=response.status_code,
+                body=(response.text or "")[:500],
+            )
+            response.raise_for_status()
         data = response.json()
         text = data["content"][0]["text"].strip()
         log_info(logger, "Claude chat completion success",
