@@ -733,9 +733,10 @@ async def _save_worker_profile(phone: str, temp_data: dict) -> None:
 
 
 async def _generate_embedding_bg(phone: str, temp_data: dict) -> None:
-    """Background: generate and store worker embedding."""
+    """Background: generate and store worker embedding (offloaded from event loop)."""
     try:
-        embedding = embed_worker_profile(
+        embedding = await asyncio.to_thread(
+            embed_worker_profile,
             name=temp_data.get("name"),
             skill=temp_data.get("skill_raw") or temp_data.get("canonical_skill"),
             area=temp_data.get("area"),
@@ -828,8 +829,42 @@ async def notify_waiting_employers(worker_phone: str, skills: list[str],
 # Max media uploads per session (temp_data lives ≤ 6h) — stops storage/
 # bandwidth abuse while never blocking a genuine photo + voice + a retry.
 _MEDIA_UPLOAD_CAP = 5
+_MAX_IMAGE_BYTES = 5 * 1024 * 1024   # 5 MB
+_MAX_AUDIO_BYTES = 10 * 1024 * 1024  # 10 MB
 
 _MEDIA_FIELDS = {"photo": "photo_url", "voice": "voice_intro_url"}
+
+
+def _detect_media_format(data: bytes, expected_kind: str) -> tuple[str, str] | None:
+    """
+    Validate media size and magic bytes.
+    Returns (ext, content_type) if valid, else None.
+    """
+    if not data:
+        return None
+    if expected_kind == "image":
+        if len(data) > _MAX_IMAGE_BYTES:
+            return None
+        if data.startswith(b"\xff\xd8\xff"):
+            return (".jpg", "image/jpeg")
+        if data.startswith(b"\x89PNG\r\n\x1a\n"):
+            return (".png", "image/png")
+        if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+            return (".webp", "image/webp")
+        return None
+    if expected_kind == "audio":
+        if len(data) > _MAX_AUDIO_BYTES:
+            return None
+        if data.startswith(b"OggS"):
+            return (".ogg", "audio/ogg")
+        if data.startswith(b"ID3") or (len(data) >= 2 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0):
+            return (".mp3", "audio/mpeg")
+        if len(data) >= 12 and data[4:8] == b"ftyp":
+            return (".m4a", "audio/mp4")
+        if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WAVE":
+            return (".wav", "audio/wav")
+        return None
+    return None
 
 
 async def handle_worker_media(phone: str, text: str, temp_data: dict,
@@ -863,12 +898,17 @@ async def handle_worker_media(phone: str, text: str, temp_data: dict,
             return
 
         kind = "photo" if msg_type == "image" else "voice"
-        if kind == "photo":
-            path = f"photos/{phone}_{int(time.time())}.jpg"
-            url = upload_worker_media(path, media_bytes, "image/jpeg")
-        else:
-            path = f"voice/{phone}_{int(time.time())}.ogg"
-            url = upload_worker_media(path, media_bytes, "audio/ogg")
+        expected = "image" if kind == "photo" else "audio"
+        detected = _detect_media_format(media_bytes, expected)
+        if not detected:
+            log_error(logger, "Rejected invalid or oversized worker media",
+                      phone=phone, kind=kind, size=len(media_bytes))
+            await send_message(phone, get_message(GENERIC_ERROR, lang))
+            return
+        ext, content_type = detected
+        folder = "photos" if kind == "photo" else "voice"
+        path = f"{folder}/{phone}_{int(time.time())}{ext}"
+        url = await asyncio.to_thread(upload_worker_media, path, media_bytes, content_type)
         if not url:
             await send_message(phone, get_message(GENERIC_ERROR, lang))
             return
@@ -1201,9 +1241,16 @@ async def handle_worker_verify_id(phone: str, text: str, temp_data: dict,
     cleaned = clean_text(text)
 
     if msg_type == "image" and media_bytes:
+        detected = _detect_media_format(media_bytes, "image")
+        if not detected:
+            log_error(logger, "Rejected invalid or oversized verification ID",
+                      phone=phone, size=len(media_bytes))
+            await send_message(phone, get_message(VERIFY_NEED_IMAGE, lang))
+            return
+        ext, content_type = detected
         # Stored in the PRIVATE bucket — path saved, never a public URL.
-        path = f"{phone}/{int(time.time())}.jpg"
-        stored = upload_verification_id(path, media_bytes, "image/jpeg")
+        path = f"{phone}/{int(time.time())}{ext}"
+        stored = await asyncio.to_thread(upload_verification_id, path, media_bytes, content_type)
         if stored:
             await set_verification_pending(phone, stored)
             await update_conversation_state(phone, "WORKER_COMPLETE", temp_data)

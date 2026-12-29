@@ -3,10 +3,12 @@ Admin dashboard routes — protected by HTTP Basic Auth.
 Includes: dashboard, workers, searches, analytics, conversations.
 """
 
+import asyncio
 import secrets
 import math
 import json
 from datetime import datetime, timezone, timedelta
+from urllib.parse import urlparse
 from fastapi import APIRouter, Request, Depends, HTTPException, Form
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
@@ -60,6 +62,24 @@ def verify_admin(credentials: HTTPBasicCredentials = Depends(security)):
             headers={"WWW-Authenticate": "Basic"},
         )
     return credentials.username
+
+
+def verify_same_origin(request: Request) -> None:
+    """
+    CSRF guard for browser POSTs to the Basic-Auth admin panel.
+    Rejects cross-site Fetch Metadata or mismatched Origin/Referer hosts while
+    still allowing non-browser CLI requests that omit those headers.
+    """
+    fetch_site = request.headers.get("sec-fetch-site", "").lower()
+    if fetch_site == "cross-site":
+        raise HTTPException(status_code=403, detail="Cross-site request blocked")
+
+    src = request.headers.get("origin") or request.headers.get("referer") or ""
+    if src:
+        parsed_src = urlparse(src)
+        expected_host = request.headers.get("host", "") or request.url.netloc
+        if not parsed_src.netloc or parsed_src.netloc.lower() != expected_host.lower():
+            raise HTTPException(status_code=403, detail="Origin mismatch")
 
 
 # ─── Pagination Helper (avoids silent PostgREST 1000-row cap) ──
@@ -348,7 +368,7 @@ async def workers_page(request: Request, page: int = 1,
     })
 
 
-@router.post("/workers/toggle")
+@router.post("/workers/toggle", dependencies=[Depends(verify_same_origin)])
 async def toggle_worker(phone: str = Form(...), active: str = Form(...),
                          page: int = Form(1), city: str = Form(""),
                          skill: str = Form(""),
@@ -496,7 +516,7 @@ async def workers_add_form(request: Request,
     })
 
 
-@router.post("/workers/add")
+@router.post("/workers/add", dependencies=[Depends(verify_same_origin)])
 async def workers_add_submit(
     request: Request,
     phone: str = Form(...),
@@ -605,7 +625,8 @@ async def workers_add_submit(
     # the admin flow. The worker will just have a zero-vector until the
     # next update, and the pgvector query will rank them low.
     try:
-        embedding = embed_worker_profile(
+        embedding = await asyncio.to_thread(
+            embed_worker_profile,
             name=name_clean,
             skill=resolved_skill,
             area=area.strip() or None,
@@ -777,12 +798,16 @@ async def approvals_page(request: Request, gender: str = "", city: str = "",
     })
 
 
-@router.post("/approvals/decide")
+@router.post("/approvals/decide", dependencies=[Depends(verify_same_origin)])
 async def approvals_decide(phone: str = Form(...), decision: str = Form(...),
                             username: str = Depends(verify_admin)):
     """Approve/reject a pending worker; notify them; fulfil notify-me waits."""
     from urllib.parse import urlencode
 
+    if decision not in ("approve", "reject"):
+        return RedirectResponse(
+            url=f"/admin/approvals?{urlencode({'message': 'Invalid decision'})}",
+            status_code=303)
     approved = decision == "approve"
     worker = await get_worker_by_phone(phone)
     ok = await set_approval_result(phone, approved)
@@ -824,7 +849,7 @@ async def approvals_decide(phone: str = Form(...), decision: str = Form(...),
         status_code=303)
 
 
-@router.post("/workers/request-id")
+@router.post("/workers/request-id", dependencies=[Depends(verify_same_origin)])
 async def workers_request_id(phone: str = Form(...),
                               return_to: str = Form("workers"),
                               page: int = Form(1),
@@ -892,7 +917,7 @@ async def verifications_page(request: Request, message: str = "",
     pending = await get_pending_verifications(limit=50)
     for w in pending:
         path = w.get("verification_id_url")
-        w["id_url"] = get_verification_signed_url(path) if path else None
+        w["id_url"] = await asyncio.to_thread(get_verification_signed_url, path) if path else None
     return templates.TemplateResponse("verifications.html", {
         "request": request,
         "pending": pending,
@@ -900,7 +925,7 @@ async def verifications_page(request: Request, message: str = "",
     })
 
 
-@router.post("/verifications/decide")
+@router.post("/verifications/decide", dependencies=[Depends(verify_same_origin)])
 async def verifications_decide(phone: str = Form(...),
                                 decision: str = Form(...),
                                 gender: str = Form(""),
@@ -908,6 +933,10 @@ async def verifications_decide(phone: str = Form(...),
     """Approve or reject a pending verification, then notify the worker."""
     from urllib.parse import urlencode
 
+    if decision not in ("approve", "reject"):
+        return RedirectResponse(
+            url=f"/admin/verifications?{urlencode({'message': 'Invalid decision'})}",
+            status_code=303)
     approved = decision == "approve"
     ok = await set_verification_result(phone, approved, gender=gender or None)
     if not ok:

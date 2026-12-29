@@ -55,7 +55,7 @@
                     {% if w.gender %}<span class="badge {{ 'badge-blue' if w.gender == 'male' else 'badge-yellow' }}">{{ w.gender }}</span>{% endif %}
                     {% if w.verification_status == 'verified' %}<span class="badge badge-green">ID verified</span>{% endif %}
                 </td></tr>
-                <tr><td class="text-muted">Phone</td><td style="font-family:monospace;">{{ w.phone }}</td></tr>
+                <tr><td class="text-muted">Phone</td><td style="font-family:monospace;">****{{ w.phone[-4:] if w.phone and w.phone|length >= 4 else '????' }}</td></tr>
                 <tr><td class="text-muted">Skill(s)</td><td>{{ ', '.join(w.skills) if w.skills else w.canonical_skill }}
                     <span class="text-muted text-sm">("{{ w.skill_raw }}")</span></td></tr>
                 <tr><td class="text-muted">Location</td><td>{{ w.area or '-' }}, {{ w.city }}</td></tr>

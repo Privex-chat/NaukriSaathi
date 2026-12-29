@@ -2,6 +2,7 @@
 Groq API client — LLM (llama-3.3-70b-versatile) and Whisper transcription.
 """
 
+import asyncio
 import json
 import os
 import subprocess
@@ -95,33 +96,48 @@ async def transcribe_audio(audio_bytes: bytes, filename: str = "audio.ogg",
 
     audio_to_send = audio_bytes
     send_filename = filename
+    send_content_type = "audio/ogg"
     tmp_in_path = None
     tmp_out_path = None
 
-    if filename.endswith(".ogg") or filename.endswith(".opus"):
+    lower_name = filename.lower()
+    if lower_name.endswith(".ogg") or lower_name.endswith(".opus"):
+        ext = os.path.splitext(lower_name)[1] or ".ogg"
         try:
-            with tempfile.NamedTemporaryFile(suffix=".ogg", delete=False) as tmp_in:
+            with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp_in:
                 tmp_in.write(audio_bytes)
                 tmp_in_path = tmp_in.name
-            tmp_out_path = tmp_in_path.replace(".ogg", ".wav")
-            subprocess.run(
+            tmp_out_path = os.path.splitext(tmp_in_path)[0] + ".wav"
+            await asyncio.to_thread(
+                subprocess.run,
                 ["ffmpeg", "-i", tmp_in_path, "-ar", "16000", "-ac", "1",
                  "-c:a", "pcm_s16le", tmp_out_path, "-y", "-loglevel", "quiet"],
                 check=True,
+                timeout=30,
             )
             with open(tmp_out_path, "rb") as f:
                 audio_to_send = f.read()
             send_filename = "audio.wav"
-            log_info(logger, "Audio converted ogg→wav for Groq",
+            send_content_type = "audio/wav"
+            log_info(logger, "Audio converted ogg/opus→wav for Groq",
                      original_size=len(audio_bytes), converted_size=len(audio_to_send))
         except Exception as e:
-            log_error(logger, "ffmpeg conversion failed — sending raw bytes", error=str(e))
+            log_error(logger, "ffmpeg conversion failed — aborting Groq upload for fallback", error=str(e))
+            raise
         finally:
             for p in filter(None, [tmp_in_path, tmp_out_path]):
                 try:
                     os.unlink(p)
                 except Exception:
                     pass
+    elif lower_name.endswith(".wav"):
+        send_content_type = "audio/wav"
+    elif lower_name.endswith(".mp3"):
+        send_content_type = "audio/mpeg"
+    elif lower_name.endswith(".m4a") or lower_name.endswith(".mp4"):
+        send_content_type = "audio/mp4"
+    elif lower_name.endswith(".webm"):
+        send_content_type = "audio/webm"
 
     headers = {"Authorization": f"Bearer {_api_key}"}
 
@@ -140,7 +156,7 @@ async def transcribe_audio(audio_bytes: bytes, filename: str = "audio.ogg",
             f"{BASE_URL}/audio/transcriptions",
             headers=headers,
             data=form_data,
-            files={"file": (send_filename, audio_to_send, "audio/wav")},
+            files={"file": (send_filename, audio_to_send, send_content_type)},
         )
         response.raise_for_status()
         data = response.json()

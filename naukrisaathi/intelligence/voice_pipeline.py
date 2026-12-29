@@ -11,7 +11,9 @@ Language detection: we do NOT force language="hi" because:
   - The entity extractor downstream normalizes everything to English anyway
 """
 
+import asyncio
 import tempfile
+import threading
 from pathlib import Path
 from integrations import groq_client
 from utils.logger import get_logger, log_info, log_error, log_warning
@@ -19,17 +21,38 @@ from utils.logger import get_logger, log_info, log_error, log_warning
 logger = get_logger("intelligence.voice")
 
 _local_whisper_model = None
+_whisper_lock = threading.Lock()
 
 
 def _load_local_whisper():
-    """Lazy-load local Whisper model as fallback."""
+    """Lazy-load local Whisper model as fallback (thread-safe)."""
     global _local_whisper_model
     if _local_whisper_model is None:
-        log_info(logger, "Loading local Whisper model (fallback)...")
-        import whisper
-        _local_whisper_model = whisper.load_model("small")
-        log_info(logger, "Local Whisper model loaded")
+        with _whisper_lock:
+            if _local_whisper_model is None:
+                log_info(logger, "Loading local Whisper model (fallback)...")
+                import whisper
+                _local_whisper_model = whisper.load_model("small")
+                log_info(logger, "Local Whisper model loaded")
     return _local_whisper_model
+
+
+def _transcribe_local_sync(audio_bytes: bytes, language: str | None) -> str:
+    tmp_path: str | None = None
+    try:
+        model = _load_local_whisper()
+        with tempfile.NamedTemporaryFile(suffix=".ogg", delete=False) as f:
+            f.write(audio_bytes)
+            tmp_path = f.name
+
+        kwargs = {"task": "transcribe"}
+        if language:
+            kwargs["language"] = language
+        result = model.transcribe(tmp_path, **kwargs)
+        return result.get("text", "").strip()
+    finally:
+        if tmp_path:
+            Path(tmp_path).unlink(missing_ok=True)
 
 
 async def transcribe(audio_bytes: bytes, language: str | None = None) -> str:
@@ -65,28 +88,11 @@ async def transcribe(audio_bytes: bytes, language: str | None = None) -> str:
         log_warning(logger, "Groq transcription failed, trying local Whisper",
                     error=str(e))
 
-    # Fallback: Local Whisper (also auto-detect when language is None)
+    # Fallback: Local Whisper (offloaded off event loop, thread-safe)
     try:
-        model = _load_local_whisper()
-        with tempfile.NamedTemporaryFile(suffix=".ogg", delete=False) as f:
-            f.write(audio_bytes)
-            tmp_path = f.name
-
-        kwargs = {"task": "transcribe"}
-        if language:
-            kwargs["language"] = language
-        # When language is None, local Whisper auto-detects too.
-
-        result = model.transcribe(tmp_path, **kwargs)
-        Path(tmp_path).unlink(missing_ok=True)
-
-        text = result.get("text", "").strip()
+        text = await asyncio.to_thread(_transcribe_local_sync, audio_bytes, language)
         log_info(logger, "Transcription via local Whisper success", text_len=len(text))
         return text
     except Exception as e:
         log_error(logger, "Local Whisper transcription also failed", error=str(e))
-        try:
-            Path(tmp_path).unlink(missing_ok=True)
-        except Exception:
-            pass
         return ""

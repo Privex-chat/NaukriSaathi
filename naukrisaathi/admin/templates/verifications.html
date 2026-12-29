@@ -33,7 +33,7 @@
         <div style="flex: 1; min-width: 220px;">
             <table>
                 <tr><td class="text-muted">Name</td><td><strong>{{ w.name }}</strong></td></tr>
-                <tr><td class="text-muted">Phone</td><td style="font-family: monospace;">{{ w.phone }}</td></tr>
+                <tr><td class="text-muted">Phone</td><td style="font-family: monospace;">****{{ w.phone[-4:] if w.phone and w.phone|length >= 4 else '????' }}</td></tr>
                 <tr><td class="text-muted">Skill</td><td>{{ w.canonical_skill }}</td></tr>
                 <tr><td class="text-muted">Location</td><td>{{ w.area }}, {{ w.city }}</td></tr>
                 <tr><td class="text-muted">Gender (self-reported)</td><td>{{ w.gender or "unknown" }}</td></tr>

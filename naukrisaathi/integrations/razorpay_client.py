@@ -2,6 +2,7 @@
 Razorpay client — payment link creation and webhook verification.
 """
 
+import asyncio
 import hashlib
 import hmac
 import razorpay
@@ -54,7 +55,7 @@ async def create_payment_link(search_id: str, employer_phone: str,
             "callback_url": f"{_app_base_url}/payment-callback",
             "callback_method": "get",
         }
-        result = get_client().payment_link.create(payload)
+        result = await asyncio.to_thread(get_client().payment_link.create, payload)
         log_info(logger, "Payment link created",
                  link_id=result.get("id"), search_id=search_id,
                  short_url=result.get("short_url"))

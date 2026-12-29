@@ -85,6 +85,7 @@ EMPLOYER_NOTIFY_REQUESTED = "employer_notify_requested"
 EMPLOYER_FOLLOWUP_SENT = "employer_followup_sent"
 EMPLOYER_FOLLOWUP_POSITIVE = "employer_followup_positive"
 EMPLOYER_FOLLOWUP_RETRY = "employer_followup_retry"
+EMPLOYER_RATING_SUBMITTED = "employer_rating_submitted"
 
 # Worker lifecycle (extended)
 RETURNING_WORKER_KEPT_PROFILE = "returning_worker_kept_profile"

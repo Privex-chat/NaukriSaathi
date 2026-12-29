@@ -12,6 +12,8 @@ import asyncio
 import json
 import math
 import os
+import tempfile
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -21,13 +23,25 @@ from utils.logger import get_logger, log_info, log_error, log_warning
 logger = get_logger("intelligence.geo")
 
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
-USER_AGENT = "NaukriSaathi/1.0 (labour-marketplace-india)"
+USER_AGENT = "NaukriSaathi/1.2 (+https://github.com/Privex-chat/NaukriSaathi)"
 
 # In-memory cache: "area|city" → (lat, lng)
 _geo_cache: dict[str, tuple[float, float]] = {}
 _cache_file = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                            "data", "geo_cache.json")
 _last_request_time: float = 0.0
+_rate_lock: asyncio.Lock | None = None
+_rate_lock_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _get_rate_lock() -> asyncio.Lock:
+    """Return a loop-aware asyncio.Lock serialising Nominatim calls."""
+    global _rate_lock, _rate_lock_loop
+    loop = asyncio.get_running_loop()
+    if _rate_lock is None or _rate_lock_loop is not loop:
+        _rate_lock = asyncio.Lock()
+        _rate_lock_loop = loop
+    return _rate_lock
 
 # Service radius in km
 RADIUS_MAP = {
@@ -53,14 +67,25 @@ def _load_cache():
 
 
 def _save_cache():
-    """Persist geocoding cache to disk."""
+    """Persist geocoding cache atomically to disk."""
+    tmp_path: str | None = None
     try:
-        os.makedirs(os.path.dirname(_cache_file), exist_ok=True)
-        with open(_cache_file, "w", encoding="utf-8") as f:
-            json.dump({k: list(v) for k, v in _geo_cache.items()}, f,
-                      ensure_ascii=False, indent=2)
+        cache_dir = os.path.dirname(_cache_file)
+        os.makedirs(cache_dir, exist_ok=True)
+        snapshot = {k: list(v) for k, v in _geo_cache.items()}
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=cache_dir, suffix=".tmp", delete=False
+        ) as f:
+            json.dump(snapshot, f, ensure_ascii=False, indent=2)
+            tmp_path = f.name
+        os.replace(tmp_path, _cache_file)
     except Exception as e:
         log_warning(logger, "Could not save geo cache", error=str(e))
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except Exception:
+                pass
 
 
 def init_geo():
@@ -78,14 +103,37 @@ def _cache_key(area: str, city: str) -> str:
     return "|".join(parts)
 
 
+async def _nominatim_lookup(query_str: str) -> tuple[float, float] | None:
+    """Rate-limited single Nominatim HTTP lookup (protected by an asyncio.Lock)."""
+    global _last_request_time
+    async with _get_rate_lock():
+        wait = max(0.0, 1.1 - (time.time() - _last_request_time))
+        if wait > 0:
+            await asyncio.sleep(wait)
+        params = {
+            "q": query_str,
+            "format": "json",
+            "limit": 1,
+            "countrycodes": "in",
+        }
+        headers = {"User-Agent": USER_AGENT}
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.get(NOMINATIM_URL, params=params, headers=headers)
+            _last_request_time = time.time()
+            response.raise_for_status()
+            results = response.json()
+    if results:
+        return (float(results[0]["lat"]), float(results[0]["lon"]))
+    return None
+
+
 async def geocode(area: str | None, city: str | None) -> tuple[float, float] | None:
     """
     Geocode an area+city to (latitude, longitude).
-    Uses Nominatim with caching and rate limiting.
-    Returns None if geocoding fails.
+    Uses Nominatim with caching and lock-protected rate limiting.
+    Caches city fallback results under the original area|city key to avoid
+    repeating failed area lookups.
     """
-    global _last_request_time
-
     if not area and not city:
         return None
 
@@ -93,7 +141,6 @@ async def geocode(area: str | None, city: str | None) -> tuple[float, float] | N
     if key in _geo_cache:
         return _geo_cache[key]
 
-    # Build query string — "area, city, India" (deduplicate if same)
     query_parts = []
     if area:
         query_parts.append(area.strip())
@@ -102,46 +149,30 @@ async def geocode(area: str | None, city: str | None) -> tuple[float, float] | N
     query_parts.append("India")
     query_str = ", ".join(query_parts)
 
-    # Rate limit: 1 request per second
-    import time
-    now = time.time()
-    wait = max(0, 1.1 - (now - _last_request_time))
-    if wait > 0:
-        await asyncio.sleep(wait)
-
     try:
-        params = {
-            "q": query_str,
-            "format": "json",
-            "limit": 1,
-            "countrycodes": "in",
-        }
-        headers = {"User-Agent": USER_AGENT}
+        coords = await _nominatim_lookup(query_str)
+        if coords:
+            _geo_cache[key] = coords
+            await asyncio.to_thread(_save_cache)
+            log_info(logger, "Geocoded", query=query_str, lat=coords[0], lng=coords[1])
+            return coords
 
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.get(NOMINATIM_URL, params=params, headers=headers)
-            _last_request_time = time.time()
-            response.raise_for_status()
-            results = response.json()
+        log_warning(logger, "Geocoding returned no results", query=query_str)
 
-        if results:
-            lat = float(results[0]["lat"])
-            lng = float(results[0]["lon"])
-            _geo_cache[key] = (lat, lng)
-            _save_cache()
-            log_info(logger, "Geocoded", query=query_str, lat=lat, lng=lng)
-            return (lat, lng)
-        else:
-            log_warning(logger, "Geocoding returned no results", query=query_str)
+        # Fallback: try city only if area+city failed, and cache under area|city too.
+        if area and city:
+            city_key = _cache_key("", city)
+            city_coords = _geo_cache.get(city_key)
+            if city_coords is None:
+                city_coords = await _nominatim_lookup(f"{city.strip()}, India")
+                if city_coords:
+                    _geo_cache[city_key] = city_coords
+            if city_coords:
+                _geo_cache[key] = city_coords
+                await asyncio.to_thread(_save_cache)
+                return city_coords
 
-            # Fallback: try city only if area+city failed
-            if area and city:
-                city_key = _cache_key("", city)
-                if city_key in _geo_cache:
-                    return _geo_cache[city_key]
-                return await geocode(None, city)
-
-            return None
+        return None
 
     except Exception as e:
         log_error(logger, "Geocoding failed", query=query_str, error=str(e))

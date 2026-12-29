@@ -800,7 +800,7 @@ async def handle_employer_rate_score(phone: str, text: str, temp_data: dict) -> 
             worker_phone=picked["phone"],
             rating=score,
         )
-        track(phone, "employer_rating_submitted", {
+        track(phone, analytics.EMPLOYER_RATING_SUBMITTED, {
             "worker_phone": picked["phone"], "rating": score,
             "search_id": search_id,
         })

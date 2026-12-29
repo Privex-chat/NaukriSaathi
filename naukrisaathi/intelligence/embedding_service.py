@@ -5,26 +5,29 @@ Loading controlled by EMBEDDING_LOAD_MODE env var ("startup" or "lazy").
 """
 
 import os
+import threading
 from sentence_transformers import SentenceTransformer
 from utils.logger import get_logger, log_info, log_error
 
 logger = get_logger("intelligence.embedding")
 
 _model: SentenceTransformer | None = None
+_model_lock = threading.Lock()
 MODEL_NAME = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 CACHE_DIR = "./model_cache"
 EMBEDDING_DIM = 384
 
 
 def load_model():
-    """Download and cache the multilingual sentence-transformer model."""
+    """Download and cache the multilingual sentence-transformer model (thread-safe)."""
     global _model
-    if _model is not None:
-        return _model
-    log_info(logger, "Loading embedding model...", model=MODEL_NAME)
-    os.makedirs(CACHE_DIR, exist_ok=True)
-    _model = SentenceTransformer(MODEL_NAME, cache_folder=CACHE_DIR)
-    log_info(logger, "Embedding model loaded successfully")
+    if _model is None:
+        with _model_lock:
+            if _model is None:
+                log_info(logger, "Loading embedding model...", model=MODEL_NAME)
+                os.makedirs(CACHE_DIR, exist_ok=True)
+                _model = SentenceTransformer(MODEL_NAME, cache_folder=CACHE_DIR)
+                log_info(logger, "Embedding model loaded successfully")
     return _model
 
 

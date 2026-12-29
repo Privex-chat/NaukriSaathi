@@ -203,6 +203,7 @@ CREATE INDEX IF NOT EXISTS idx_worker_leads_created
 --   'positive'      → employer reported finding a worker
 --   'retry'         → employer wants a re-search / refund
 --   'no_reply'      → no response after 48h
+--   'notified'      → notify-me request fulfilled when matching worker joined
 
 ALTER TABLE searches ADD COLUMN IF NOT EXISTS followup_sent TEXT;
 ALTER TABLE searches ADD COLUMN IF NOT EXISTS followup_sent_at TIMESTAMPTZ;
@@ -324,10 +325,9 @@ ON CONFLICT (id) DO NOTHING;
 
 -- ─── Indexes ──────────────────────────────────────────────
 
--- Workers: semantic similarity search (pgvector IVFFlat)
+-- Workers: semantic similarity search (pgvector HNSW — good recall at any table size)
 CREATE INDEX IF NOT EXISTS idx_workers_embedding
-  ON workers USING ivfflat (embedding vector_cosine_ops)
-  WITH (lists = 100);
+  ON workers USING hnsw (embedding vector_cosine_ops);
 
 -- Workers: skill + city + active filter (most common query pattern)
 CREATE INDEX IF NOT EXISTS idx_workers_city_skill_active
