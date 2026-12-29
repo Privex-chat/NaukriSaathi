@@ -150,40 +150,49 @@ def _save_state(d: dict) -> None:
 
 
 async def run() -> None:
-    problems = []
-    for check in (_check_backend(), _check_whatsapp()):
-        problem = await check
-        if problem:
-            problems.append(problem)
+    try:
+        problems = []
+        for check in (_check_backend(), _check_whatsapp()):
+            problem = await check
+            if problem:
+                problems.append(problem)
 
-    now = time.time()
-    state = _load_state()
-    prev_bad = bool(state.get("bad"))
-    last_alert = float(state.get("last_alert_ts", 0) or 0)
+        now = time.time()
+        state = _load_state()
+        prev_bad = bool(state.get("bad"))
+        last_alert = float(state.get("last_alert_ts", 0) or 0)
 
-    if problems:
-        body = "NaukriSaathi ALERT\n\n" + "\n".join(f"- {p}" for p in problems)
-        is_new = not prev_bad
-        cooldown_passed = (now - last_alert) > REALERT_HOURS * 3600
-        if is_new or cooldown_passed:
-            sent = await _alert(body)
-            _save_state({"bad": True, "last_alert_ts": now,
-                         "problems": problems})
-            log_info(logger, "Watchdog problems detected", problems=problems,
-                     alert_sent=sent)
-        else:
-            # Still bad, within cooldown — update record, don't re-message.
-            state.update({"bad": True, "problems": problems})
-            _save_state(state)
-        print(f"[WATCHDOG] PROBLEM: {'; '.join(problems)}")
-        sys.exit(1)
+        if problems:
+            body = "NaukriSaathi ALERT\n\n" + "\n".join(f"- {p}" for p in problems)
+            is_new = not prev_bad
+            cooldown_passed = (now - last_alert) > REALERT_HOURS * 3600
+            if is_new or cooldown_passed:
+                sent = await _alert(body)
+                # Only advance cooldown timestamp when delivery succeeded so failures retry.
+                _save_state({
+                    "bad": True,
+                    "last_alert_ts": now if sent else 0.0,
+                    "problems": problems,
+                })
+                log_info(logger, "Watchdog problems detected", problems=problems,
+                         alert_sent=sent)
+            else:
+                # Still bad, within cooldown — update record, don't re-message.
+                state.update({"bad": True, "problems": problems})
+                _save_state(state)
+            print(f"[WATCHDOG] PROBLEM: {'; '.join(problems)}")
+            sys.exit(1)
 
-    # All healthy.
-    if prev_bad:
-        await _alert("NaukriSaathi recovered — all systems back to normal.")
-        log_info(logger, "Watchdog: recovered")
-    _save_state({"bad": False, "last_alert_ts": now})
-    print("[WATCHDOG] OK")
+        # All healthy.
+        if prev_bad:
+            await _alert("NaukriSaathi recovered — all systems back to normal.")
+            log_info(logger, "Watchdog: recovered")
+        _save_state({"bad": False, "last_alert_ts": now})
+        print("[WATCHDOG] OK")
+    finally:
+        if WHATSAPP_MODE == "evolution":
+            from integrations.evolution_client import close_evolution
+            await close_evolution()
 
 
 if __name__ == "__main__":

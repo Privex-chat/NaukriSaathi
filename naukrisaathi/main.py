@@ -47,6 +47,7 @@ class Settings(BaseSettings):
     meta_access_token: str = ""
     meta_phone_number_id: str = ""
     meta_verify_token: str = ""
+    meta_app_secret: str = ""
 
     # Supabase
     supabase_url: str = ""
@@ -102,6 +103,9 @@ logger = get_logger("main")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    from utils.logger import set_log_level
+    set_log_level(settings.log_level)
+
     log_info(logger, "Starting NaukriSaathi...",
              env=settings.app_env,
              base_url=settings.app_base_url,
@@ -132,6 +136,8 @@ async def lifespan(app: FastAPI):
         from integrations.meta_client import init_meta
         init_meta(settings.meta_access_token, settings.meta_phone_number_id,
                   settings.meta_verify_token)
+        if settings.is_prod and not settings.meta_app_secret:
+            log_warning(logger, "META_APP_SECRET is empty — Meta POST /webhook accepts unsigned requests")
 
     # Init Razorpay
     from integrations.razorpay_client import init_razorpay
@@ -265,6 +271,8 @@ async def _send_budget_notice(phone: str, lang: str | None = None) -> None:
 
 @app.post("/webhook")
 async def webhook_receive(request: Request):
+    raw_body = await request.body()
+
     if settings.whatsapp_mode == "evolution" and settings.evolution_webhook_secret:
         provided = (
             request.headers.get("x-webhook-secret", "")
@@ -273,9 +281,15 @@ async def webhook_receive(request: Request):
         if not provided or not hmac.compare_digest(provided, settings.evolution_webhook_secret):
             log_warning(logger, "Rejected unauthorised /webhook request")
             return JSONResponse({"status": "forbidden"}, status_code=403)
+    elif settings.whatsapp_mode == "meta" and settings.meta_app_secret:
+        from integrations.meta_client import verify_webhook_signature
+        sig = request.headers.get("x-hub-signature-256", "")
+        if not verify_webhook_signature(raw_body, sig, settings.meta_app_secret):
+            log_warning(logger, "Rejected unauthorised Meta /webhook request")
+            return JSONResponse({"status": "forbidden"}, status_code=403)
 
     try:
-        body = await request.json()
+        body = json.loads(raw_body)
     except Exception:
         return JSONResponse({"status": "ok"})
 
@@ -287,7 +301,12 @@ async def webhook_receive(request: Request):
             return JSONResponse({"status": "ok"})
 
         for parsed in parsed_items:
-            await _handle_parsed_message(parsed)
+            try:
+                await _handle_parsed_message(parsed)
+            except Exception as item_err:
+                log_error(logger, "Webhook message item error",
+                          message_id=parsed.get("message_id", ""),
+                          error=str(item_err))
 
     except Exception as e:
         log_error(logger, "Webhook processing error", error=str(e))
@@ -346,8 +365,8 @@ async def _handle_parsed_message(parsed: dict) -> None:
 
     # Handle media messages (voice notes + images)
     if msg_type in ("audio", "image"):
-        from integrations.supabase_client import get_conversation as _gc
-        _cv = await _gc(phone)
+        from integrations.supabase_client import get_conversation_if_fresh as _gc
+        _cv = await _gc(phone, ttl_hours=6)
         _state = (_cv or {}).get("state", "IDLE")
         _td = (_cv or {}).get("temp_data", {})
         if isinstance(_td, str):
@@ -390,7 +409,12 @@ async def _handle_parsed_message(parsed: dict) -> None:
                     log_info(logger, "Voice transcribed", phone=phone,
                              text=text[:80] if text else "")
                 if not text:
-                    text = ""
+                    from integrations.supabase_client import log_message_bg as _lmb
+                    from integrations.whatsapp import send_message as _sm
+                    from bot.messages import get_message as _gm, VOICE_TRANSCRIPTION_FAILED as _VTF
+                    _lmb(phone, "in", "[voice: transcription failed]", "audio")
+                    await _sm(phone, _gm(_VTF, _lang))
+                    return
 
         elif _state in _MEDIA_STATES:  # image — only download in media states
             send_typing_bg(phone, 12000, live_lid=live_lid)
@@ -511,6 +535,7 @@ async def payment_callback_post(request: Request):
 
     except Exception as e:
         log_error(logger, "Payment webhook error", error=str(e))
+        return JSONResponse({"status": "error"}, status_code=500)
 
     return JSONResponse({"status": "ok"})
 
@@ -550,8 +575,10 @@ async def _process_payment(payment_link_id: str, payment_id: str):
                       search_id=search_id, link_id=payment_link_id)
             return
 
-        # Primary idempotency gate (handles SQL NULL results_sent safely)
-        if (search.get("results_sent") or 0) > 0:
+        # Primary idempotency gate: results_sent > 0 OR results_data already written
+        # (handles both delivered lists and empty-result notices without retrying forever,
+        # while still retrying when send_message() failed transiently).
+        if (search.get("results_sent") or 0) > 0 or search.get("results_data") is not None:
             log_info(logger, "Results already sent, skipping", search_id=search_id)
             return
 
@@ -598,12 +625,12 @@ async def _process_payment(payment_link_id: str, payment_id: str):
 
         convo_search_id = convo_temp.get("search_id")
         update_state = (
-            convo_search_id in (None, "", search_id)
-            or convo_state in ("IDLE", "EMPLOYER_AWAITING_PAYMENT", "EMPLOYER_COMPLETE")
+            (convo_state == "EMPLOYER_AWAITING_PAYMENT" and convo_search_id == search_id)
+            or convo_state in ("IDLE", "EMPLOYER_COMPLETE")
         )
 
         from bot.employer_flow import handle_employer_payment_complete
-        await handle_employer_payment_complete(
+        delivered = await handle_employer_payment_complete(
             phone=employer_phone,
             temp_data=temp_data,
             max_results=settings.max_results_per_search,
@@ -612,3 +639,5 @@ async def _process_payment(payment_link_id: str, payment_id: str):
             update_convo_state=update_state,
             convo_temp_data=convo_temp if not update_state else None,
         )
+        if not delivered:
+            raise RuntimeError(f"Failed to deliver paid search results for {search_id}")

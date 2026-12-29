@@ -74,7 +74,7 @@
         {% if m.msg_type == 'audio' %}
             {% set body = '🎤 ' ~ (content[8:] if content.startswith('[voice] ') else (content or 'Voice note')) %}
         {% elif m.msg_type == 'image' %}
-            {% set body = '📷 Photo' %}
+            {% set body = '📷 ' ~ (content[8:] if content.startswith('[image] ') and content|length > 8 else 'Photo') %}
         {% else %}
             {% set body = content or '—' %}
         {% endif %}

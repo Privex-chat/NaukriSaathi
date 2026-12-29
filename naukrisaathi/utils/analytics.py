@@ -12,6 +12,7 @@ logger = get_logger("utils.analytics")
 
 # Lazy reference to avoid circular imports
 _supabase_client = None
+_bg_tasks: set[asyncio.Task] = set()
 
 
 def _get_client():
@@ -44,15 +45,14 @@ def track(phone: str, event_type: str, data: dict | None = None):
     Usage:
         track(phone, "worker_registration_completed", {"skill": "plumber", "city": "Chandigarh"})
     """
+    coro = _write_event(phone, event_type, data)
     try:
-        loop = asyncio.get_event_loop()
-        if loop.is_running():
-            asyncio.ensure_future(_write_event(phone, event_type, data))
-        else:
-            loop.run_until_complete(_write_event(phone, event_type, data))
+        loop = asyncio.get_running_loop()
+        task = loop.create_task(coro)
+        _bg_tasks.add(task)
+        task.add_done_callback(_bg_tasks.discard)
     except RuntimeError:
-        # No event loop — skip tracking silently
-        pass
+        coro.close()
 
 
 # ─── Event type constants ──────────────────────────────────

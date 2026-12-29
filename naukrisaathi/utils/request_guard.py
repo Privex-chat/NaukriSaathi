@@ -153,10 +153,14 @@ def consume_llm_budget(phone: str) -> bool:
         _llm_budget[phone] = (day, count)  # keep the date current
         return False
 
-    # Evict oldest entries if the map grows unbounded (many unique phones).
+    # Evict stale previous-day entries first so active abusers can't reset today's count.
     if len(_llm_budget) >= _BUDGET_MAX_SIZE and phone not in _llm_budget:
-        for k in list(_llm_budget.keys())[:500]:
+        stale_keys = [k for k, (d, _) in _llm_budget.items() if d != day]
+        for k in stale_keys[:500]:
             _llm_budget.pop(k, None)
+        if len(_llm_budget) >= _BUDGET_MAX_SIZE:
+            for k in list(_llm_budget.keys())[:500]:
+                _llm_budget.pop(k, None)
 
     _llm_budget[phone] = (day, count + 1)
     return True

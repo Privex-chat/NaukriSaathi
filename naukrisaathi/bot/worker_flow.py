@@ -14,6 +14,7 @@ v1.3: Added Punjabi and Marathi language support to all message templates.
 import asyncio
 import json
 import time
+import uuid
 from bot.messages import (
     get_message, GENERIC_ERROR, UPDATE_STARTED,
     WORKER_MEDIA_ASK, WORKER_MEDIA_PHOTO_SAVED, WORKER_MEDIA_VOICE_SAVED,
@@ -39,6 +40,7 @@ from integrations.supabase_client import (
     update_conversation_state, upsert_conversation,
     create_worker, get_worker_by_phone,
     update_worker, update_worker_embedding, update_worker_geo,
+    clear_worker_ping,
     upload_worker_media, upload_verification_id, set_verification_pending,
     delete_media_object,
     get_pending_notify_searches, mark_search_followup, get_user_language,
@@ -54,6 +56,13 @@ from utils.profile_score import get_completeness_nudge
 import utils.analytics as analytics
 
 logger = get_logger("bot.worker_flow_v2")
+_bg_tasks: set[asyncio.Task] = set()
+
+
+def _track_bg_task(coro) -> None:
+    task = asyncio.create_task(coro)
+    _bg_tasks.add(task)
+    task.add_done_callback(_bg_tasks.discard)
 
 
 def _get_lang(temp_data: dict) -> str:
@@ -501,7 +510,9 @@ async def handle_worker_details(phone: str, text: str, temp_data: dict) -> None:
             temp_data["city"] = cleaned
 
     if temp_data.get("experience_years") is None:
-        exp = extracted.get("experience_years") or extract_number(cleaned)
+        exp = extracted.get("experience_years")
+        if exp is None:
+            exp = extract_number(cleaned)
         if exp is not None:
             temp_data["experience_years"] = exp
 
@@ -664,18 +675,19 @@ async def _save_worker_profile(phone: str, temp_data: dict) -> None:
         "city": temp_data.get("city", ""),
         "experience_years": temp_data.get("experience_years"),
         "languages": temp_data.get("languages", ["Hindi"]),
-        "is_active": True,
     }
     if temp_data.get("gender") in ("male", "female"):
         worker_data["gender"] = temp_data["gender"]
 
     if existing:
-        # Update path: never clobber photo/voice/verification/rating/approval
-        # fields, skill_tags, or service_radius — worker_data omits them.
+        # Update path: preserve is_active (paused stays paused), plus media,
+        # verification, rating, approval, skill_tags, and service_radius.
         await update_worker(phone, worker_data)
+        await clear_worker_ping(phone)
         log_info(logger, "Worker profile updated", phone=phone)
         is_new_worker = False
     else:
+        worker_data["is_active"] = True
         worker_data["photo_url"] = None
         worker_data["skill_tags"] = []
         worker_data["service_radius"] = "nearby"
@@ -726,8 +738,8 @@ async def _save_worker_profile(phone: str, temp_data: dict) -> None:
         "pending_approval": is_new_worker,
     })
 
-    asyncio.create_task(_generate_embedding_bg(phone, temp_data))
-    asyncio.create_task(_geocode_worker_bg(phone, temp_data))
+    _track_bg_task(_generate_embedding_bg(phone, temp_data))
+    _track_bg_task(_geocode_worker_bg(phone, temp_data))
     # Notify-me fulfillment fires at ADMIN APPROVAL time now — a pending
     # worker isn't searchable, so telling employers early would be a lie.
 
@@ -885,9 +897,16 @@ async def handle_worker_media(phone: str, text: str, temp_data: dict,
     lang = _get_lang(temp_data)
 
     async def _finish(message_key=WORKER_MEDIA_DONE) -> None:
-        _discard_staged(temp_data)
+        await discard_staged_async(temp_data)
         await update_conversation_state(phone, "WORKER_COMPLETE", temp_data)
         await send_message(phone, get_message(message_key, lang))
+
+    # ── Incoming media whose download failed ────────────────────
+    if msg_type in ("image", "audio") and not media_bytes:
+        log_error(logger, "Worker media download failed / empty bytes",
+                  phone=phone, msg_type=msg_type)
+        await send_message(phone, get_message(GENERIC_ERROR, lang))
+        return
 
     # ── Incoming media (photo or voice) ─────────────────────────
     if msg_type in ("image", "audio") and media_bytes:
@@ -907,14 +926,14 @@ async def handle_worker_media(phone: str, text: str, temp_data: dict,
             return
         ext, content_type = detected
         folder = "photos" if kind == "photo" else "voice"
-        path = f"{folder}/{phone}_{int(time.time())}{ext}"
+        path = f"{folder}/{phone}_{int(time.time())}_{uuid.uuid4().hex[:8]}{ext}"
         url = await asyncio.to_thread(upload_worker_media, path, media_bytes, content_type)
         if not url:
             await send_message(phone, get_message(GENERIC_ERROR, lang))
             return
 
         # A newer upload supersedes any not-yet-confirmed staged one.
-        _discard_staged(temp_data)
+        await discard_staged_async(temp_data)
         temp_data["_media_uploads"] = uploads + 1
 
         worker = await get_worker_by_phone(phone)
@@ -930,7 +949,11 @@ async def handle_worker_media(phone: str, text: str, temp_data: dict,
             return
 
         # First upload of this kind — save directly.
-        await update_worker(phone, {_MEDIA_FIELDS[kind]: url})
+        ok = await update_worker(phone, {_MEDIA_FIELDS[kind]: url})
+        if not ok:
+            await asyncio.to_thread(delete_media_object, url)
+            await send_message(phone, get_message(GENERIC_ERROR, lang))
+            return
         track(phone, f"worker_{'photo' if kind == 'photo' else 'voice_intro'}_added")
         other_field = _MEDIA_FIELDS["voice" if kind == "photo" else "photo"]
         if worker and worker.get(other_field):
@@ -956,7 +979,7 @@ async def handle_worker_media(phone: str, text: str, temp_data: dict,
                 await _finish(GENERIC_ERROR)
                 return
             if old_url:
-                delete_media_object(old_url)   # exactly one copy — the latest
+                await asyncio.to_thread(delete_media_object, old_url)   # exactly one copy — the latest
             temp_data.pop("_staged_media", None)
             track(phone, f"worker_{'photo' if kind == 'photo' else 'voice_intro'}_added",
                   {"replaced": True})
@@ -970,11 +993,11 @@ async def handle_worker_media(phone: str, text: str, temp_data: dict,
     await _finish()
 
 
-def _discard_staged(temp_data: dict) -> None:
-    """Remove a staged-but-unconfirmed media object, if any."""
+async def discard_staged_async(temp_data: dict) -> None:
+    """Remove a staged-but-unconfirmed media object off the event loop, if any."""
     staged = temp_data.pop("_staged_media", None)
     if staged and isinstance(staged, dict) and staged.get("url"):
-        delete_media_object(staged["url"])
+        await asyncio.to_thread(delete_media_object, staged["url"])
 
 
 # ─── Profile Update (prefilled) ──────────────────────────────
@@ -1079,7 +1102,7 @@ async def handle_worker_add_skill(phone: str, text: str, temp_data: dict) -> Non
     # The new skill may fulfil waiting notify-me requests in this city —
     # only if this worker is already searchable (approved).
     if worker.get("approval_status") == "approved":
-        asyncio.create_task(notify_waiting_employers(
+        _track_bg_task(notify_waiting_employers(
             phone, [new_skill], worker.get("city") or ""))
 
 
@@ -1249,7 +1272,7 @@ async def handle_worker_verify_id(phone: str, text: str, temp_data: dict,
             return
         ext, content_type = detected
         # Stored in the PRIVATE bucket — path saved, never a public URL.
-        path = f"{phone}/{int(time.time())}{ext}"
+        path = f"{phone}/{int(time.time())}_{uuid.uuid4().hex[:8]}{ext}"
         stored = await asyncio.to_thread(upload_verification_id, path, media_bytes, content_type)
         if stored:
             await set_verification_pending(phone, stored)

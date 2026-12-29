@@ -34,7 +34,8 @@ _outbound_msg_phones: OrderedDict[str, str] = OrderedDict()
 
 # Track background tasks so Python's GC cannot drop them mid-flight.
 _bg_tasks: set[asyncio.Task] = set()
-_active_typing_tasks: dict[str, asyncio.Task] = {}
+_active_typing_tasks: dict[str, tuple[asyncio.Task, int]] = {}
+_MAX_MEDIA_DOWNLOAD_BYTES = 12 * 1024 * 1024  # 12 MB safety ceiling before format validation
 
 _IMAGE_MIMETYPES = {
     ".jpg": "image/jpeg",
@@ -193,9 +194,15 @@ def _record_lid(phone_or_raw: str, lid: str) -> None:
         _track_bg_task(_persist_lid(phone, lid))
 
 
+async def _delete_lid(phone: str) -> None:
+    from integrations.supabase_client import delete_whatsapp_lid
+    await delete_whatsapp_lid(phone)
+
+
 def _evict_lid(phone: str, lid: str) -> None:
     if _lid_cache.get(phone) == lid:
         _lid_cache.pop(phone, None)
+    _track_bg_task(_delete_lid(phone))
 
 
 def _strip_jid_user(jid: str) -> str:
@@ -373,18 +380,24 @@ async def send_typing(phone: str, duration_ms: int = 12000,
 
 def send_typing_bg(phone: str, duration_ms: int = 12000,
                    live_lid: str | None = None) -> None:
-    """Fire send_typing in the background without blocking webhook handling."""
-    existing = _active_typing_tasks.get(phone)
-    if existing is not None and not existing.done():
-        return
+    """Fire send_typing in the background without blocking webhook handling.
+    Replaces a running task if the caller requests a longer duration."""
+    entry = _active_typing_tasks.get(phone)
+    if entry is not None:
+        existing, existing_ms = entry
+        if not existing.done():
+            if duration_ms <= existing_ms:
+                return
+            existing.cancel()
 
     task = _track_bg_task(send_typing(phone, duration_ms, live_lid=live_lid))
     if task is None:
         return
-    _active_typing_tasks[phone] = task
+    _active_typing_tasks[phone] = (task, duration_ms)
 
     def _cleanup(t: asyncio.Task) -> None:
-        if _active_typing_tasks.get(phone) is t:
+        cur = _active_typing_tasks.get(phone)
+        if cur is not None and cur[0] is t:
             _active_typing_tasks.pop(phone, None)
 
     task.add_done_callback(_cleanup)
@@ -458,10 +471,26 @@ async def download_media(media_url: str) -> bytes | None:
             return None
         headers = _headers() if _is_same_origin(media_url) else {}
         client = _get_http_client()
-        response = await client.get(media_url, headers=headers, timeout=30.0)
-        response.raise_for_status()
-        log_info(logger, "Evolution media downloaded", size=len(response.content))
-        return response.content
+        async with client.stream("GET", media_url, headers=headers, timeout=30.0) as response:
+            if response.status_code >= 400:
+                await response.aread()
+                if _is_license_required(response):
+                    log_error(logger, "Evolution API license activation required (503 LICENSE_REQUIRED)")
+                    return None
+                response.raise_for_status()
+            content_len = response.headers.get("content-length")
+            if content_len and content_len.isdigit() and int(content_len) > _MAX_MEDIA_DOWNLOAD_BYTES:
+                log_warning(logger, "Rejected oversized media download", content_length=int(content_len))
+                return None
+            chunks = bytearray()
+            async for chunk in response.aiter_bytes():
+                chunks.extend(chunk)
+                if len(chunks) > _MAX_MEDIA_DOWNLOAD_BYTES:
+                    log_warning(logger, "Aborted oversized media download", limit=_MAX_MEDIA_DOWNLOAD_BYTES)
+                    return None
+        data = bytes(chunks)
+        log_info(logger, "Evolution media downloaded", size=len(data))
+        return data
     except Exception as e:
         log_error(logger, "Evolution media download failed", error=_format_exc(e))
         return None
@@ -492,7 +521,16 @@ async def get_media_base64(message_id: str, remote_jid: str | None = None,
         data = response.json()
         media_b64 = data.get("base64", "")
         if media_b64:
+            max_b64_len = (_MAX_MEDIA_DOWNLOAD_BYTES * 4) // 3 + 64
+            if len(media_b64) > max_b64_len:
+                log_warning(logger, "Rejected oversized base64 media",
+                            message_id=message_id, b64_len=len(media_b64))
+                return None
             decoded = base64.b64decode(media_b64)
+            if len(decoded) > _MAX_MEDIA_DOWNLOAD_BYTES:
+                log_warning(logger, "Rejected oversized decoded media",
+                            message_id=message_id, size=len(decoded))
+                return None
             log_info(logger, "Evolution base64 media decoded",
                      message_id=message_id, size=len(decoded))
             return decoded
@@ -556,7 +594,7 @@ def _parse_single_upsert(data: dict) -> dict | None:
     if "conversation" in message and isinstance(message["conversation"], str):
         content = message["conversation"]
     elif "extendedTextMessage" in message and isinstance(message["extendedTextMessage"], dict):
-        content = message["extendedTextMessage"].get("text", "")
+        content = message["extendedTextMessage"].get("text") or ""
     elif "audioMessage" in message and isinstance(message["audioMessage"], dict):
         msg_type = "audio"
         media_url = message["audioMessage"].get("url")
@@ -615,9 +653,9 @@ def parse_webhook_all(payload: dict) -> list[dict]:
         event = payload.get("event", "")
         instance = payload.get("instance", "")
 
-        # Guard against cross-instance webhook delivery
-        if _instance and instance and instance != _instance:
-            log_warning(logger, "Ignoring webhook for wrong instance",
+        # Guard against missing or cross-instance webhook delivery
+        if _instance and instance != _instance:
+            log_warning(logger, "Ignoring webhook for missing/wrong instance",
                         expected=_instance, got=instance, event=event)
             return []
 

@@ -14,6 +14,16 @@ from datetime import datetime, timezone
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 
 
+def set_log_level(level_name: str) -> None:
+    """Update global LOG_LEVEL and all existing NaukriSaathi loggers at runtime."""
+    global LOG_LEVEL
+    resolved = getattr(logging, (level_name or "INFO").upper().strip(), logging.INFO)
+    LOG_LEVEL = logging.getLevelName(resolved)
+    for name, obj in list(logging.Logger.manager.loggerDict.items()):
+        if isinstance(obj, logging.Logger) and obj.handlers:
+            obj.setLevel(resolved)
+
+
 class JSONFormatter(logging.Formatter):
     """Formats log records as JSON lines for structured logging."""
 

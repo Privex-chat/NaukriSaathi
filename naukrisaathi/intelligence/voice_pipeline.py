@@ -40,7 +40,6 @@ def _load_local_whisper():
 def _transcribe_local_sync(audio_bytes: bytes, language: str | None) -> str:
     tmp_path: str | None = None
     try:
-        model = _load_local_whisper()
         with tempfile.NamedTemporaryFile(suffix=".ogg", delete=False) as f:
             f.write(audio_bytes)
             tmp_path = f.name
@@ -48,7 +47,15 @@ def _transcribe_local_sync(audio_bytes: bytes, language: str | None) -> str:
         kwargs = {"task": "transcribe"}
         if language:
             kwargs["language"] = language
-        result = model.transcribe(tmp_path, **kwargs)
+        # Serialize inference as well as model loading — shared PyTorch Whisper
+        # model state is not guaranteed thread-safe across concurrent calls.
+        with _whisper_lock:
+            if _local_whisper_model is None:
+                log_info(logger, "Loading local Whisper model (fallback)...")
+                import whisper
+                globals()["_local_whisper_model"] = whisper.load_model("small")
+                log_info(logger, "Local Whisper model loaded")
+            result = _local_whisper_model.transcribe(tmp_path, **kwargs)
         return result.get("text", "").strip()
     finally:
         if tmp_path:

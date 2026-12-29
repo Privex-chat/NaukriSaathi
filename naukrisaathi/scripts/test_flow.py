@@ -226,6 +226,7 @@ async def run_tests():
             "experience_years": temp_data.get("experience_years", 8),
             "languages": temp_data.get("languages", ["Hindi"]),
             "is_active": True,
+            "approval_status": "approved",
         }
         from integrations.supabase_client import create_worker
         result = await create_worker(worker_data)

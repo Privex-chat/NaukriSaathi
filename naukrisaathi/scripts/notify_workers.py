@@ -34,7 +34,7 @@ from utils import analytics
 from utils.analytics import track
 from integrations.supabase_client import (
     init_supabase, get_pending_worker_leads,
-    mark_leads_notified, mark_leads_failed, get_worker_by_phone,
+    mark_leads_notified, mark_leads_skipped, mark_leads_failed, get_worker_by_phone,
     get_user_language,
 )
 from integrations.whatsapp import init_whatsapp, send_message
@@ -160,7 +160,7 @@ async def send_digests() -> None:
             if not worker.get("is_active", True) or worker.get("approval_status") != "approved":
                 # Explicitly paused or unapproved workers should not receive lead digests.
                 log_info(logger, "Skipping inactive/unapproved worker", phone=worker_phone)
-                await mark_leads_notified(lead_ids)  # mark so we don't re-queue
+                await mark_leads_skipped(lead_ids)
                 continue
 
             worker_lang = await get_user_language(worker_phone)

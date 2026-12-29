@@ -14,6 +14,7 @@ import math
 import os
 import tempfile
 import time
+from collections import OrderedDict
 from pathlib import Path
 from typing import Optional
 
@@ -25,13 +26,33 @@ logger = get_logger("intelligence.geo")
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 USER_AGENT = "NaukriSaathi/1.2 (+https://github.com/Privex-chat/NaukriSaathi)"
 
-# In-memory cache: "area|city" → (lat, lng)
-_geo_cache: dict[str, tuple[float, float]] = {}
+# In-memory bounded LRU cache: "area|city" → (lat, lng)
+_GEO_CACHE_MAX = 5000
+_geo_cache: OrderedDict[str, tuple[float, float]] = OrderedDict()
 _cache_file = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                            "data", "geo_cache.json")
 _last_request_time: float = 0.0
 _rate_lock: asyncio.Lock | None = None
 _rate_lock_loop: asyncio.AbstractEventLoop | None = None
+_http_client: httpx.AsyncClient | None = None
+_http_client_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _get_http_client() -> httpx.AsyncClient:
+    global _http_client, _http_client_loop
+    loop = asyncio.get_running_loop()
+    if _http_client is None or _http_client.is_closed or _http_client_loop is not loop:
+        _http_client = httpx.AsyncClient(timeout=10.0)
+        _http_client_loop = loop
+    return _http_client
+
+
+def _cache_put(key: str, coords: tuple[float, float]) -> None:
+    if key in _geo_cache:
+        _geo_cache.move_to_end(key)
+    _geo_cache[key] = coords
+    while len(_geo_cache) > _GEO_CACHE_MAX:
+        _geo_cache.popitem(last=False)
 
 
 def _get_rate_lock() -> asyncio.Lock:
@@ -59,11 +80,17 @@ def _load_cache():
         if Path(_cache_file).exists():
             with open(_cache_file, "r", encoding="utf-8") as f:
                 raw = json.load(f)
-                _geo_cache = {k: tuple(v) for k, v in raw.items()}
+                _geo_cache = OrderedDict(
+                    (k, (float(v[0]), float(v[1])))
+                    for k, v in raw.items()
+                    if isinstance(v, (list, tuple)) and len(v) == 2
+                )
+                while len(_geo_cache) > _GEO_CACHE_MAX:
+                    _geo_cache.popitem(last=False)
             log_info(logger, "Geo cache loaded", entries=len(_geo_cache))
     except Exception as e:
         log_warning(logger, "Could not load geo cache", error=str(e))
-        _geo_cache = {}
+        _geo_cache = OrderedDict()
 
 
 def _save_cache():
@@ -117,11 +144,11 @@ async def _nominatim_lookup(query_str: str) -> tuple[float, float] | None:
             "countrycodes": "in",
         }
         headers = {"User-Agent": USER_AGENT}
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.get(NOMINATIM_URL, params=params, headers=headers)
-            _last_request_time = time.time()
-            response.raise_for_status()
-            results = response.json()
+        client = _get_http_client()
+        response = await client.get(NOMINATIM_URL, params=params, headers=headers)
+        _last_request_time = time.time()
+        response.raise_for_status()
+        results = response.json()
     if results:
         return (float(results[0]["lat"]), float(results[0]["lon"]))
     return None
@@ -139,6 +166,7 @@ async def geocode(area: str | None, city: str | None) -> tuple[float, float] | N
 
     key = _cache_key(area or "", city or "")
     if key in _geo_cache:
+        _geo_cache.move_to_end(key)
         return _geo_cache[key]
 
     query_parts = []
@@ -152,7 +180,7 @@ async def geocode(area: str | None, city: str | None) -> tuple[float, float] | N
     try:
         coords = await _nominatim_lookup(query_str)
         if coords:
-            _geo_cache[key] = coords
+            _cache_put(key, coords)
             await asyncio.to_thread(_save_cache)
             log_info(logger, "Geocoded", query=query_str, lat=coords[0], lng=coords[1])
             return coords
@@ -166,9 +194,9 @@ async def geocode(area: str | None, city: str | None) -> tuple[float, float] | N
             if city_coords is None:
                 city_coords = await _nominatim_lookup(f"{city.strip()}, India")
                 if city_coords:
-                    _geo_cache[city_key] = city_coords
+                    _cache_put(city_key, city_coords)
             if city_coords:
-                _geo_cache[key] = city_coords
+                _cache_put(key, city_coords)
                 await asyncio.to_thread(_save_cache)
                 return city_coords
 

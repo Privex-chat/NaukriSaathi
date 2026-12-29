@@ -231,6 +231,12 @@ async def extract_entities(message: str) -> dict:
 
     if extracted is None or extracted.get("confidence") == "low":
         try:
+            charge_current_llm_budget()
+        except Exception:
+            if extracted is not None:
+                return extracted
+            raise
+        try:
             claude_result = await claude_client.extract_json(
                 system_prompt=EXTRACTION_SYSTEM_PROMPT,
                 user_message=user_prompt,
@@ -306,6 +312,12 @@ async def extract_employer_query(message: str) -> dict:
 
     if extracted is None or extracted.get("confidence") == "low":
         try:
+            charge_current_llm_budget()
+        except Exception:
+            if extracted is not None:
+                return extracted
+            raise
+        try:
             claude_result = await claude_client.extract_json(
                 system_prompt=system_prompt,
                 user_message=user_prompt,
@@ -332,6 +344,12 @@ async def extract_employer_query(message: str) -> dict:
             "preferred_language": None,
             "confidence": "low",
         }
+    if extracted.get("city") and _looks_non_roman(extracted["city"]):
+        log_warning(logger, "Employer city returned in non-Roman script — LLM ignored normalization",
+                    city=extracted["city"])
+    if extracted.get("area") and _looks_non_roman(extracted["area"]):
+        log_warning(logger, "Employer area returned in non-Roman script — LLM ignored normalization",
+                    area=extracted["area"])
     return extracted
 
 

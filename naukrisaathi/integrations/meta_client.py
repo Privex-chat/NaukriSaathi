@@ -2,6 +2,8 @@
 Meta WhatsApp Cloud API client — Phase 2 production WhatsApp messaging.
 """
 
+import hashlib
+import hmac
 import httpx
 from utils.logger import get_logger, log_info, log_error
 
@@ -212,8 +214,18 @@ def parse_webhook(payload: dict) -> dict | None:
 
 def verify_webhook(mode: str, token: str, challenge: str) -> str | None:
     """Verify Meta webhook subscription. Returns challenge if valid, else None."""
-    if mode == "subscribe" and token == _verify_token:
+    if mode == "subscribe" and _verify_token and token and hmac.compare_digest(token, _verify_token):
         log_info(logger, "Meta webhook verified")
         return challenge
     log_error(logger, "Meta webhook verification failed", mode=mode)
     return None
+
+
+def verify_webhook_signature(body: bytes, signature_header: str, app_secret: str) -> bool:
+    """Verify Meta Cloud API POST webhook X-Hub-Signature-256 header."""
+    if not app_secret or not signature_header or not signature_header.startswith("sha256="):
+        return False
+    expected = "sha256=" + hmac.new(
+        app_secret.encode("utf-8"), body, hashlib.sha256
+    ).hexdigest()
+    return hmac.compare_digest(expected, signature_header)

@@ -44,6 +44,8 @@ _MULTI_SPACE_RE = re.compile(r" {3,}")
 # silently modify user intent. We escape the literal sequence so the LLM sees
 # it as text, not as a structural token.
 _INJECTION_MARKERS = [
+    "<<<",
+    ">>>",
     "###",
     "---",
     "```",

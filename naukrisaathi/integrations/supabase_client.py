@@ -4,6 +4,7 @@ Supabase client — all database operations for NaukriSaathi.
 
 import json
 import re
+import uuid
 from datetime import datetime, timezone, timedelta
 from supabase import create_client, Client
 from utils.logger import get_logger, log_info, log_error, log_warning
@@ -19,6 +20,38 @@ def _safe_skill_key(skill: str | None) -> str | None:
     if not cleaned or not _CANONICAL_SKILL_RE.fullmatch(cleaned):
         return None
     return cleaned
+
+
+def _normalise_admin_skill_filter(skill: str | None) -> str | None:
+    """Accept canonical keys or taxonomy aliases (e.g. 'AC Repair', 'House Cleaning') safely."""
+    raw = (skill or "").strip()
+    if not raw or not re.fullmatch(r"[A-Za-z0-9\s_/-]+", raw):
+        return None
+    try:
+        from intelligence.skills_taxonomy import resolve_skill
+        resolved = resolve_skill(raw)
+        if resolved:
+            safe = _safe_skill_key(resolved)
+            if safe:
+                return safe
+    except Exception:
+        pass
+    return _safe_skill_key(re.sub(r"\s+", "_", raw.lower()))
+
+
+def fetch_all_rows(query_factory, page_size: int = 1000, max_rows: int = 50000) -> list[dict]:
+    """Page through a PostgREST query builder until exhausted or max_rows hit."""
+    rows: list[dict] = []
+    offset = 0
+    while offset < max_rows:
+        end = min(offset + page_size - 1, max_rows - 1)
+        result = query_factory().range(offset, end).execute()
+        batch = result.data or []
+        rows.extend(batch)
+        if len(batch) < (end - offset + 1):
+            break
+        offset += len(batch)
+    return rows
 
 _client: Client | None = None
 
@@ -316,20 +349,64 @@ _ERASURE_COLUMNS = {
 }
 
 
+async def get_workers_by_phones(phones: list[str]) -> dict[str, dict]:
+    """Batch-fetch worker rows keyed by phone number."""
+    unique = [p for p in dict.fromkeys(phones) if p]
+    if not unique:
+        return {}
+    try:
+        result = get_client().table("workers").select("*").in_("phone", unique).execute()
+        return {r["phone"]: r for r in (result.data or []) if r.get("phone")}
+    except Exception as e:
+        log_error(logger, "Failed to batch-fetch workers", error=str(e))
+        return {}
+
+
+async def _anonymize_worker_records(phone: str) -> None:
+    """
+    Anonymize secondary tables on worker deletion so analytics and safety
+    strike history remain intact without retaining the user's phone number.
+    Uses a random per-erasure token (not reversible from phone numbers and
+    collision-free if the same phone re-registers and deletes again).
+    Never modifies employer_reports.employer_phone so 3-strike blocks hold.
+    """
+    anon = f"deleted_{uuid.uuid4().hex[:12]}"
+    client = get_client()
+    for table, col, payload in (
+        ("messages", "phone", {"phone": anon, "content": "[deleted]"}),
+        ("worker_leads", "worker_phone", {"worker_phone": anon}),
+        ("ratings", "worker_phone", {"worker_phone": anon}),
+        ("employer_reports", "worker_phone", {"worker_phone": anon, "reason": None}),
+        ("events", "phone", {"phone": anon}),
+    ):
+        try:
+            client.table(table).update(payload).eq(col, phone).execute()
+        except Exception as e:
+            log_error(logger, "Failed to anonymize worker records",
+                      table=table, error=str(e))
+    try:
+        client.table("whatsapp_lids").delete().eq("phone", phone).execute()
+    except Exception as e:
+        log_error(logger, "Failed to delete WhatsApp LID on erasure", error=str(e))
+
+
 async def soft_delete_worker(phone: str) -> bool:
     worker = await get_worker_by_phone(phone)
     if worker:
-        _purge_worker_storage(worker)
-    return await update_worker(phone, {
+        await _asyncio.to_thread(_purge_worker_storage, worker)
+    ok = await update_worker(phone, {
         "is_active": False, "name": "[DELETED]", **_ERASURE_COLUMNS,
     })
+    if ok:
+        await _anonymize_worker_records(phone)
+    return ok
 
 
 async def delete_worker_by_phone(phone: str) -> bool:
     try:
         worker = await get_worker_by_phone(phone)
         if worker:
-            _purge_worker_storage(worker)
+            await _asyncio.to_thread(_purge_worker_storage, worker)
         get_client().table("workers").delete().eq("phone", phone).execute()
         return True
     except Exception as e:
@@ -388,7 +465,7 @@ async def search_workers(canonical_skill: str, city: str, area: str | None = Non
                 "exclude_ids": exclude_ids or None,
             }
             result = get_client().rpc("match_workers", rpc_params).execute()
-            if result.data:
+            if result.data is not None:
                 return result.data
 
         # Fallback: standard query with multi-skill support
@@ -447,12 +524,13 @@ async def get_workers_needing_ping(days: int = 14) -> list[dict]:
     """Approved, active, non-deleted workers inactive for ``days``+ and not yet pinged."""
     try:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-        result = get_client().table("workers").select("*").eq(
-            "is_active", True
-        ).eq("approval_status", "approved").neq(
-            "name", "[DELETED]"
-        ).is_("last_pinged_at", "null").lt("updated_at", cutoff).execute()
-        return result.data or []
+        return fetch_all_rows(
+            lambda: get_client().table("workers").select("*").eq(
+                "is_active", True
+            ).eq("approval_status", "approved").neq(
+                "name", "[DELETED]"
+            ).is_("last_pinged_at", "null").lt("updated_at", cutoff)
+        )
     except Exception as e:
         log_error(logger, "Failed to get workers for ping", error=str(e))
         return []
@@ -462,12 +540,13 @@ async def get_workers_to_autopause(grace_days: int = 3) -> list[dict]:
     """Active workers pinged ``grace_days``+ days ago who have not replied/resumed."""
     try:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=grace_days)).isoformat()
-        result = get_client().table("workers").select("*").eq(
-            "is_active", True
-        ).eq("approval_status", "approved").neq(
-            "name", "[DELETED]"
-        ).not_.is_("last_pinged_at", "null").lt("last_pinged_at", cutoff).execute()
-        return result.data or []
+        return fetch_all_rows(
+            lambda: get_client().table("workers").select("*").eq(
+                "is_active", True
+            ).eq("approval_status", "approved").neq(
+                "name", "[DELETED]"
+            ).not_.is_("last_pinged_at", "null").lt("last_pinged_at", cutoff)
+        )
     except Exception as e:
         log_error(logger, "Failed to get workers to auto-pause", error=str(e))
         return []
@@ -504,7 +583,7 @@ async def get_all_workers(city: str | None = None, skill: str | None = None,
         if city:
             query = query.ilike("city", f"%{city}%")
         if skill:
-            safe_skill = _safe_skill_key(skill)
+            safe_skill = _normalise_admin_skill_filter(skill)
             if not safe_skill:
                 log_warning(logger, "Rejected unsafe admin skill filter", skill=skill)
                 return [], 0
@@ -603,13 +682,14 @@ async def get_today_search_stats() -> dict:
         today_start = datetime.now(timezone.utc).replace(
             hour=0, minute=0, second=0, microsecond=0
         ).isoformat()
-        result = get_client().table("searches").select(
-            "id, paid, waived, amount_paise"
-        ).gte("created_at", today_start).execute()
-        rows = result.data or []
+        rows = fetch_all_rows(
+            lambda: get_client().table("searches").select(
+                "id, paid, waived, amount_paise"
+            ).gte("created_at", today_start)
+        )
         total_searches = len(rows)
         paid_searches = [r for r in rows if r.get("paid")]
-        today_revenue = sum(r.get("amount_paise", 0) for r in paid_searches)
+        today_revenue = sum(int(r.get("amount_paise") or 0) for r in paid_searches)
         return {
             "total_searches_today": total_searches,
             "paid_searches_today": len(paid_searches),
@@ -622,8 +702,10 @@ async def get_today_search_stats() -> dict:
 
 async def get_total_revenue() -> int:
     try:
-        result = get_client().table("searches").select("amount_paise").eq("paid", True).execute()
-        return sum(r.get("amount_paise", 0) for r in (result.data or []))
+        rows = fetch_all_rows(
+            lambda: get_client().table("searches").select("amount_paise").eq("paid", True)
+        )
+        return sum(int(r.get("amount_paise") or 0) for r in rows)
     except Exception as e:
         log_error(logger, "Failed to get total revenue", error=str(e))
         return 0
@@ -676,10 +758,11 @@ async def get_pending_worker_leads(hours: int = 168) -> list[dict]:
     """
     try:
         cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
-        result = get_client().table("worker_leads").select("*").eq(
-            "status", "delivered"
-        ).gte("created_at", cutoff).order("worker_phone").execute()
-        return result.data or []
+        return fetch_all_rows(
+            lambda: get_client().table("worker_leads").select("*").eq(
+                "status", "delivered"
+            ).gte("created_at", cutoff).order("worker_phone")
+        )
     except Exception as e:
         log_error(logger, "Failed to fetch pending worker leads", error=str(e))
         return []
@@ -700,6 +783,20 @@ async def mark_leads_notified(lead_ids: list[str]) -> bool:
         return False
 
 
+async def mark_leads_skipped(lead_ids: list[str]) -> bool:
+    """Mark leads for paused/unapproved workers as skipped so analytics stay clean."""
+    if not lead_ids:
+        return True
+    try:
+        get_client().table("worker_leads").update({
+            "status": "skipped",
+        }).in_("id", lead_ids).execute()
+        return True
+    except Exception as e:
+        log_error(logger, "Failed to mark leads skipped", error=str(e))
+        return False
+
+
 async def mark_leads_failed(lead_ids: list[str]) -> bool:
     """Mark leads as failed (e.g. WhatsApp send failure)."""
     if not lead_ids:
@@ -717,16 +814,17 @@ async def mark_leads_failed(lead_ids: list[str]) -> bool:
 async def get_worker_lead_stats(days: int = 7) -> dict:
     """
     Aggregate worker lead stats for admin dashboard:
-    { total, delivered, notified, failed, unique_workers }
+    { total, delivered, notified, failed, skipped, unique_workers }
     """
     try:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-        result = get_client().table("worker_leads").select(
-            "id, status, worker_phone"
-        ).gte("created_at", cutoff).execute()
-        rows = result.data or []
+        rows = fetch_all_rows(
+            lambda: get_client().table("worker_leads").select(
+                "id, status, worker_phone"
+            ).gte("created_at", cutoff)
+        )
         total = len(rows)
-        by_status = {"delivered": 0, "notified": 0, "failed": 0}
+        by_status = {"delivered": 0, "notified": 0, "failed": 0, "skipped": 0}
         unique = set()
         for r in rows:
             s = r.get("status", "delivered")
@@ -738,17 +836,18 @@ async def get_worker_lead_stats(days: int = 7) -> dict:
             "delivered": by_status.get("delivered", 0),
             "notified": by_status.get("notified", 0),
             "failed": by_status.get("failed", 0),
+            "skipped": by_status.get("skipped", 0),
             "unique_workers": len(unique),
         }
     except Exception as e:
         log_error(logger, "Failed to get worker lead stats", error=str(e))
-        return {"total": 0, "delivered": 0, "notified": 0, "failed": 0, "unique_workers": 0}
+        return {"total": 0, "delivered": 0, "notified": 0, "failed": 0, "skipped": 0, "unique_workers": 0}
 
 
 # ─── Employer Follow-Up (24h check-in) ───────────────────────
 
 async def get_searches_needing_followup(min_hours: int = 22,
-                                         max_hours: int = 26) -> list[dict]:
+                                         max_hours: int = 48) -> list[dict]:
     """
     Return paid searches with delivered results aged between ``min_hours``
     and ``max_hours`` that haven't had a follow-up sent yet.
@@ -757,12 +856,13 @@ async def get_searches_needing_followup(min_hours: int = 22,
         now = datetime.now(timezone.utc)
         upper = (now - timedelta(hours=min_hours)).isoformat()
         lower = (now - timedelta(hours=max_hours)).isoformat()
-        result = get_client().table("searches").select("*").eq(
-            "paid", True
-        ).gt("results_sent", 0).is_("followup_sent", "null").gte(
-            "created_at", lower
-        ).lte("created_at", upper).execute()
-        return result.data or []
+        return fetch_all_rows(
+            lambda: get_client().table("searches").select("*").eq(
+                "paid", True
+            ).gt("results_sent", 0).is_("followup_sent", "null").gte(
+                "created_at", lower
+            ).lte("created_at", upper)
+        )
     except Exception as e:
         log_error(logger, "Failed to fetch searches needing followup", error=str(e))
         return []
@@ -789,12 +889,13 @@ async def get_followup_stats(days: int = 30) -> dict:
     """Aggregate follow-up outcomes for admin dashboard."""
     try:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-        result = get_client().table("searches").select(
-            "followup_sent"
-        ).gte("created_at", cutoff).not_.is_(
-            "followup_sent", "null"
-        ).execute()
-        rows = result.data or []
+        rows = fetch_all_rows(
+            lambda: get_client().table("searches").select(
+                "followup_sent"
+            ).gte("created_at", cutoff).not_.is_(
+                "followup_sent", "null"
+            )
+        )
         counts: dict = {"asked": 0, "positive": 0, "retry": 0, "no_reply": 0,
                         "pending_notify": 0}
         for r in rows:
@@ -947,9 +1048,21 @@ async def get_pending_verifications(limit: int = 50) -> list[dict]:
         return []
 
 
+async def get_pending_verification_count() -> int:
+    try:
+        result = get_client().table("workers").select(
+            "id", count="exact"
+        ).eq("verification_status", "pending").execute()
+        return result.count or 0
+    except Exception as e:
+        log_error(logger, "Failed to count pending verifications", error=str(e))
+        return 0
+
+
 # ─── Message Log ──────────────────────────────────────────────
 
 import asyncio as _asyncio
+_bg_log_tasks: set[_asyncio.Task] = set()
 
 
 async def _insert_message(phone: str, direction: str, content: str,
@@ -974,16 +1087,16 @@ def log_message_bg(phone: str, direction: str, content: str,
     """
     Fire-and-forget message logging — same pattern as analytics.track.
     Never raises, never blocks the send/receive path, silently skips when
-    no event loop or no Supabase client is available.
+    no running event loop or no Supabase client is available.
     """
+    coro = _insert_message(phone, direction, content, msg_type)
     try:
-        loop = _asyncio.get_event_loop()
-        if loop.is_running():
-            _asyncio.ensure_future(_insert_message(phone, direction, content, msg_type))
-        else:
-            loop.run_until_complete(_insert_message(phone, direction, content, msg_type))
+        loop = _asyncio.get_running_loop()
+        task = loop.create_task(coro)
+        _bg_log_tasks.add(task)
+        task.add_done_callback(_bg_log_tasks.discard)
     except RuntimeError:
-        pass
+        coro.close()
 
 
 async def get_messages_for_phone(phone: str, limit: int = 100) -> list[dict]:
@@ -1017,7 +1130,8 @@ async def create_employer_report(worker_phone: str, employer_phone: str,
                                   reason: str | None = None) -> bool:
     """
     Insert a report row. The UNIQUE(worker, employer, day) constraint makes
-    repeat same-day reports no-ops — we treat that as success for the worker.
+    repeat same-day reports no-ops (treated as success). Genuine DB errors
+    return False so outages aren't masked.
     """
     try:
         get_client().table("employer_reports").insert({
@@ -1029,10 +1143,14 @@ async def create_employer_report(worker_phone: str, employer_phone: str,
         }).execute()
         return True
     except Exception as e:
-        # Duplicate same-day report lands here — fine, the strike exists.
-        log_info(logger, "Employer report insert skipped/failed",
-                 employer=employer_phone, error=str(e))
-        return True
+        err_text = str(e).lower()
+        if "23505" in err_text or "duplicate key" in err_text or "unique constraint" in err_text:
+            log_info(logger, "Duplicate same-day employer report ignored",
+                     employer=employer_phone)
+            return True
+        log_error(logger, "Employer report insert failed",
+                  employer=employer_phone, error=str(e))
+        return False
 
 
 async def get_employer_report_count(employer_phone: str, days: int = 90) -> int:
@@ -1083,11 +1201,13 @@ async def get_reported_employers(days: int = 30) -> list[dict]:
     """Aggregate report counts per employer for the admin analytics page."""
     try:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-        result = get_client().table("employer_reports").select(
-            "employer_phone, worker_phone, reason, created_at"
-        ).gte("created_at", cutoff).execute()
+        rows = fetch_all_rows(
+            lambda: get_client().table("employer_reports").select(
+                "employer_phone, worker_phone, reason, created_at"
+            ).gte("created_at", cutoff)
+        )
         agg: dict = {}
-        for r in (result.data or []):
+        for r in rows:
             ep = r.get("employer_phone")
             if not ep:
                 continue
@@ -1257,4 +1377,16 @@ async def upsert_whatsapp_lid(phone: str, lid: str) -> bool:
         return True
     except Exception as e:
         log_error(logger, "Failed to upsert WhatsApp LID", phone=phone, error=str(e))
+        return False
+
+
+async def delete_whatsapp_lid(phone: str) -> bool:
+    """Remove a stale persisted phone -> @lid mapping."""
+    if not phone or _client is None:
+        return False
+    try:
+        _client.table("whatsapp_lids").delete().eq("phone", phone).execute()
+        return True
+    except Exception as e:
+        log_error(logger, "Failed to delete WhatsApp LID", phone=phone, error=str(e))
         return False

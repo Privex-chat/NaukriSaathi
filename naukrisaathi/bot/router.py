@@ -31,6 +31,7 @@ from bot.worker_flow import (
     handle_worker_add_skill,
     handle_worker_report_pick, handle_worker_report_reason,
     start_worker_verification, start_worker_update, start_worker_report,
+    discard_staged_async,
     WORKER_INTRO_ASK,
 )
 from bot.employer_flow import (
@@ -43,7 +44,7 @@ from bot.employer_flow import (
 )
 from integrations.supabase_client import (
     get_conversation_if_fresh, upsert_conversation, update_conversation_state,
-    get_worker_by_phone, set_worker_active, soft_delete_worker,
+    get_worker_by_phone, get_workers_by_phones, set_worker_active, soft_delete_worker,
     get_recent_employer_searches, get_search, clear_worker_ping,
 )
 from integrations.whatsapp import send_message
@@ -255,6 +256,7 @@ async def route_message(phone: str, text: str, msg_type: str = "text",
     # ══════════════════════════════════════════════════════════
     if lower in RESET_COMMANDS and state not in ("IDLE", "LANGUAGE_SELECTED"):
         track(phone, analytics.RESET_TRIGGERED, {"from_state": state})
+        await discard_staged_async(temp_data)
 
         worker = await get_worker_by_phone(phone)
         if worker and worker.get("name") != "[DELETED]":
@@ -270,11 +272,26 @@ async def route_message(phone: str, text: str, msg_type: str = "text",
         await send_message(phone, WELCOME_LANGUAGE_SELECT)
         return
 
-    # ── Special commands (registered workers, even after switching to employer mode) ──
+    # ── Special commands (registered workers, even after employer switch or TTL expiry) ──
+    _worker_command_match = (
+        lower in PAUSE_COMMANDS
+        or lower in RESUME_COMMANDS
+        or lower in UPDATE_COMMANDS
+        or lower in PHOTO_COMMANDS
+        or lower in REPORT_COMMANDS
+        or lower in STOP_COMMANDS
+        or lower in VERIFY_COMMANDS
+    )
     is_worker_role = user_type == "worker" or bool(temp_data.get("_is_worker"))
-    if is_worker_role and state not in (
-        "IDLE", "LANGUAGE_SELECTED", "INTENT_SELECTED"
-    ):
+    _allow_worker_cmds = (
+        is_worker_role and state not in ("IDLE", "LANGUAGE_SELECTED", "INTENT_SELECTED")
+    )
+    if _worker_command_match and state == "IDLE" and user_type is None:
+        # Conversation may have expired (>6h TTL) before worker replied ACTIVE/PAUSE/etc.
+        _existing_worker = await get_worker_by_phone(phone)
+        if _existing_worker and _existing_worker.get("name") != "[DELETED]":
+            _allow_worker_cmds = True
+    if _allow_worker_cmds:
         if lower in PAUSE_COMMANDS:
             worker = await get_worker_by_phone(phone)
             if worker and worker.get("name") != "[DELETED]":
@@ -316,6 +333,7 @@ async def route_message(phone: str, text: str, msg_type: str = "text",
             return
 
         if lower in STOP_COMMANDS:
+            await discard_staged_async(temp_data)
             worker = await get_worker_by_phone(phone)
             if worker:
                 await soft_delete_worker(phone)
@@ -348,6 +366,7 @@ async def route_message(phone: str, text: str, msg_type: str = "text",
     # ── Returning Worker Menu ──
     if state == "RETURNING_WORKER_MENU":
         if lower == "1":
+            await clear_worker_ping(phone)
             await start_worker_update(phone, temp_data)
             return
         elif lower == "2":
@@ -363,12 +382,14 @@ async def route_message(phone: str, text: str, msg_type: str = "text",
             await upsert_conversation(phone, "WORKER_COMPLETE", temp_data, user_type="worker")
             return
         elif lower == "3":
+            await clear_worker_ping(phone)
             temp_data["intent"] = "employer"
             temp_data["_is_worker"] = True
             await upsert_conversation(phone, "EMPLOYER_QUERY", temp_data, user_type="employer")
             await send_message(phone, get_message(EMPLOYER_ASK_QUERY, lang))
             return
         elif lower == "4":
+            await discard_staged_async(temp_data)
             worker = await get_worker_by_phone(phone)
             if worker:
                 await soft_delete_worker(phone)
@@ -377,6 +398,7 @@ async def route_message(phone: str, text: str, msg_type: str = "text",
             track(phone, analytics.WORKER_PROFILE_DELETED)
             return
         elif lower == "5":
+            await clear_worker_ping(phone)
             await update_conversation_state(phone, "WORKER_ADD_SKILL", temp_data)
             await send_message(phone, get_message(WORKER_ADD_SKILL_ASK, lang))
             return
@@ -405,13 +427,13 @@ async def route_message(phone: str, text: str, msg_type: str = "text",
             if results_json:
                 try:
                     results = json.loads(results_json) if isinstance(results_json, str) else results_json
-                    # Re-check live status so paused/deleted workers are never replayed (B17).
+                    # Re-check live status in one batch query so paused/deleted workers are never replayed (B17).
+                    candidate_phones = [w.get("phone") for w in (results or []) if w.get("phone")]
+                    live_map = await get_workers_by_phones(candidate_phones)
                     live_results = []
                     for w in (results or []):
                         wp = w.get("phone")
-                        if not wp:
-                            continue
-                        cur = await get_worker_by_phone(wp)
+                        cur = live_map.get(wp) if wp else None
                         if (
                             cur
                             and cur.get("name") != "[DELETED]"
@@ -599,6 +621,7 @@ async def route_message(phone: str, text: str, msg_type: str = "text",
             app_base_url=app_base_url,
             payment_enabled=payment_enabled,
             geo_max_radius_km=geo_max_radius_km,
+            similarity_threshold=similarity_threshold,
         )
         return
 
@@ -618,6 +641,7 @@ async def route_message(phone: str, text: str, msg_type: str = "text",
             app_base_url=app_base_url,
             payment_enabled=payment_enabled,
             geo_max_radius_km=geo_max_radius_km,
+            similarity_threshold=similarity_threshold,
         )
         return
 
@@ -629,6 +653,7 @@ async def route_message(phone: str, text: str, msg_type: str = "text",
             app_base_url=app_base_url,
             payment_enabled=payment_enabled,
             geo_max_radius_km=geo_max_radius_km,
+            similarity_threshold=similarity_threshold,
         )
         return
 
@@ -648,6 +673,7 @@ async def route_message(phone: str, text: str, msg_type: str = "text",
             app_base_url=app_base_url,
             payment_enabled=payment_enabled,
             geo_max_radius_km=geo_max_radius_km,
+            similarity_threshold=similarity_threshold,
         )
         return
 

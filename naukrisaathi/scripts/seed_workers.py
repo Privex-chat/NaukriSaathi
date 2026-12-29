@@ -80,7 +80,10 @@ async def seed():
 
         existing = await get_worker_by_phone(phone)
         if existing:
-            print(f"  [{i}/{len(rows)}] ⏭ SKIP — Already exists: {name} ({phone})")
+            if existing.get("name") == "[DELETED]":
+                print(f"  [{i}/{len(rows)}] ⏭ SKIP — Tombstoned [DELETED] row (use /admin/workers/add to reinstate): {phone}")
+            else:
+                print(f"  [{i}/{len(rows)}] ⏭ SKIP — Already exists: {name} ({phone})")
             skipped += 1
             continue
 
@@ -105,6 +108,7 @@ async def seed():
             "name": name,
             "canonical_skill": canonical,
             "skill_raw": skill_raw,
+            "skills": [canonical],
             "area": area,
             "city": city,
             "experience_years": experience,
@@ -124,7 +128,7 @@ async def seed():
             failed += 1
 
     print(f"\n{'='*50}")
-    print(f"Seeding complete!")
+    print("Seeding complete!")
     print(f"  ✅ Added:   {success}")
     print(f"  ⏭ Skipped: {skipped}")
     print(f"  ❌ Failed:  {failed}")

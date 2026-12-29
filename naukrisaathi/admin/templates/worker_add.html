@@ -97,6 +97,18 @@
             </div>
         </div>
 
+        <div class="grid-3">
+            <div>
+                <label style="display: block; font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;">Gender (optional)</label>
+                <select name="gender"
+                        style="width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; font-size: 14px; background: var(--card);">
+                    <option value="">Not specified</option>
+                    <option value="male">Male</option>
+                    <option value="female">Female</option>
+                </select>
+            </div>
+        </div>
+
         <div class="text-sm text-muted" style="padding: 12px; background: var(--blue-light); border-radius: 6px; border-left: 3px solid var(--blue);">
             💡 On submit we auto-generate the semantic embedding and attempt to geocode the area.
             Failures there don't block worker creation — the worker will still appear in the list.

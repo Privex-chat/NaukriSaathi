@@ -35,7 +35,7 @@ from utils import analytics
 from utils.analytics import track
 from integrations.supabase_client import (
     init_supabase, get_searches_needing_followup, mark_search_followup,
-    get_conversation, upsert_conversation,
+    get_conversation, upsert_conversation, get_employer_report_count,
 )
 from integrations.whatsapp import init_whatsapp, send_message
 from integrations.evolution_client import init_evolution, close_evolution
@@ -93,7 +93,7 @@ async def run() -> None:
 
     print(f"[ENV: {app_env}]")
     try:
-        searches = await get_searches_needing_followup(min_hours=22, max_hours=26)
+        searches = await get_searches_needing_followup(min_hours=22, max_hours=48)
         if not searches:
             print("No searches need follow-up right now.")
             return
@@ -112,18 +112,25 @@ async def run() -> None:
             if not employer_phone or not search_id:
                 continue
 
-            # Pull conversation to respect language preference. Don't overwrite
-            # if the employer is mid-flow in something unrelated — skip instead.
+            # Skip blocked employers (3+ distinct worker reports in 90 days).
+            if await get_employer_report_count(employer_phone) >= 3:
+                log_info(logger, "Skipping follow-up for blocked employer", phone=employer_phone)
+                await mark_search_followup(search_id, "no_reply")
+                continue
+
+            # Pull conversation to respect language preference. Don't interrupt
+            # mid-flow users — next hourly run picks them up within the 48h window.
             convo = await get_conversation(employer_phone)
             temp_data = _parse_temp_data(convo)
             current_state = (convo or {}).get("state", "IDLE")
 
-            # Only move the conversation if they're in a safe resting state.
-            # Mid-flow users get the message but no state bump — the next
-            # message after they finish their current flow will be free.
             safe_to_move = current_state in (
                 "IDLE", "EMPLOYER_COMPLETE", "EMPLOYER_SEARCH_AGAIN",
             )
+            if not safe_to_move:
+                log_info(logger, "Deferring follow-up for active conversation",
+                         phone=employer_phone, state=current_state)
+                continue
 
             lang = _pick_language(temp_data)
             message_text = get_message(EMPLOYER_FOLLOWUP_ASK, lang, skill=skill_display)

@@ -39,7 +39,7 @@ services:
       # the ~120 MB download only happens on first boot.
       - model_cache:/app/model_cache
       # Optional: bind-mount a local geo cache so Nominatim results
-      # survive image rebuilds.
+      # survive image rebuilds. Ensure host ./data is writable by container appuser.
       - ./data:/app/data
       # Full 54-skill taxonomy lives at repo root (outside ./naukrisaathi build context).
       - ../data/skill_taxonomy.json:/app/data/skill_taxonomy.json:ro

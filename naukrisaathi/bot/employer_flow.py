@@ -231,7 +231,8 @@ async def handle_employer_query(phone: str, text: str, temp_data: dict,
                                  max_results: int = 5,
                                  app_base_url: str = "",
                                  payment_enabled: bool = True,
-                                 geo_max_radius_km: float = 15.0) -> None:
+                                 geo_max_radius_km: float = 15.0,
+                                 similarity_threshold: float = 0.65) -> None:
     """
     EMPLOYER_QUERY: Extract skill, area, city from one message.
     If we have enough, jump straight to confirm+pay.
@@ -303,6 +304,7 @@ async def handle_employer_query(phone: str, text: str, temp_data: dict,
     temp_data["_app_base_url"] = app_base_url
     temp_data["_payment_enabled"] = payment_enabled
     temp_data["_geo_max_radius_km"] = geo_max_radius_km
+    temp_data["_similarity_threshold"] = similarity_threshold
 
     if temp_data.get("city") or temp_data.get("area"):
         await _check_and_offer_results(phone, temp_data)
@@ -374,8 +376,9 @@ async def _check_and_offer_results(phone: str, temp_data: dict) -> None:
     payment_enabled = temp_data.get("_payment_enabled", True)
     search_price_paise = temp_data.get("_search_price_paise", 2000)
     geo_max_radius_km = temp_data.get("_geo_max_radius_km", 15.0)
+    similarity_threshold = temp_data.get("_similarity_threshold", 0.65)
 
-    free_retry = bool(temp_data.pop("_free_retry", False))
+    free_retry = bool(temp_data.get("_free_retry"))
     if free_retry:
         payment_enabled = False
 
@@ -391,6 +394,7 @@ async def _check_and_offer_results(phone: str, temp_data: dict) -> None:
         area=area,
         city=city,
         max_results=max_results,
+        similarity_threshold=similarity_threshold,
         preferred_language=preferred_language,
         preferred_gender=preferred_gender,
         verified_only=verified_only,
@@ -442,7 +446,11 @@ async def _check_and_offer_results(phone: str, temp_data: dict) -> None:
     if not payment_enabled:
         results_msg = format_results_message(workers, lang, include_header=False)
         header = get_message(EMPLOYER_FREE_RESULTS, lang)
-        await send_message(phone, f"{header}\n\n{results_msg}")
+        sent = await send_message(phone, f"{header}\n\n{results_msg}")
+        if not sent:
+            log_error(logger, "Failed to deliver free search results", search_id=search_id, phone=phone)
+            return
+        temp_data.pop("_free_retry", None)
         await _send_worker_media(phone, workers)
 
         await update_search(search_id, {
@@ -533,8 +541,8 @@ async def handle_employer_payment_complete(phone: str, temp_data: dict,
                                             similarity_threshold: float = 0.65,
                                             geo_max_radius_km: float = 15.0,
                                             update_convo_state: bool = True,
-                                            convo_temp_data: dict | None = None) -> None:
-    """Called after payment confirmation — send results."""
+                                            convo_temp_data: dict | None = None) -> bool:
+    """Called after payment confirmation — send results. Returns True iff delivered."""
     lang = _get_lang(temp_data)
     canonical = temp_data.get("canonical_skill", "")
     city = temp_data.get("city", "")
@@ -555,6 +563,19 @@ async def handle_employer_payment_complete(phone: str, temp_data: dict,
         geo_max_radius_km=geo_max_radius_km,
         exclude_worker_ids=exclude_ids,
     )
+
+    # Deliver BEFORE marking results_sent / inserting leads so transient send
+    # failures remain retryable via Razorpay webhook retries.
+    results_msg = format_results_message(workers, lang, include_header=False)
+    header = get_message(EMPLOYER_PAYMENT_DONE, lang)
+    sent = await send_message(phone, f"{header}\n\n{results_msg}")
+    if not sent:
+        log_error(logger, "Failed to send paid search results",
+                  phone=phone, search_id=search_id)
+        return False
+
+    if workers:
+        await _send_worker_media(phone, workers)
 
     if search_id:
         await update_search(search_id, {
@@ -578,11 +599,6 @@ async def handle_employer_payment_complete(phone: str, temp_data: dict,
         except Exception as e:
             log_error(logger, "Failed to create worker leads (paid path)", error=str(e))
 
-    results_msg = format_results_message(workers, lang, include_header=False)
-    header = get_message(EMPLOYER_PAYMENT_DONE, lang)
-    await send_message(phone, f"{header}\n\n{results_msg}")
-    await _send_worker_media(phone, workers)
-
     if update_convo_state:
         await update_conversation_state(phone, "EMPLOYER_COMPLETE", temp_data)
     elif isinstance(convo_temp_data, dict):
@@ -598,6 +614,7 @@ async def handle_employer_payment_complete(phone: str, temp_data: dict,
     })
     log_info(logger, "Paid search results sent", phone=phone,
              results=len(workers), skill=canonical, city=city)
+    return True
 
 
 # ─── No-Workers Follow-Up ────────────────────────────────────
@@ -607,7 +624,8 @@ async def handle_employer_no_workers_followup(phone: str, text: str, temp_data: 
                                                 max_results: int = 5,
                                                 app_base_url: str = "",
                                                 payment_enabled: bool = True,
-                                                geo_max_radius_km: float = 15.0) -> None:
+                                                geo_max_radius_km: float = 15.0,
+                                                similarity_threshold: float = 0.65) -> None:
     """EMPLOYER_NO_WORKERS_FOLLOWUP: search returned zero. Offer notify-me or new search."""
     lang = _get_lang(temp_data)
     cleaned = clean_text(text)
@@ -645,7 +663,8 @@ async def handle_employer_no_workers_followup(phone: str, text: str, temp_data: 
         return
 
     if is_negative(cleaned):
-        for stale_key in ("payment_link_id", "payment_link_url", "search_id", "_pending_worker_ids"):
+        for stale_key in ("payment_link_id", "payment_link_url", "search_id",
+                          "_pending_worker_ids", "notify_skill", "notify_city", "notify_area"):
             temp_data.pop(stale_key, None)
         await update_conversation_state(phone, "EMPLOYER_QUERY", temp_data)
         await send_message(phone, get_message(EMPLOYER_ASK_QUERY, lang))
@@ -659,6 +678,7 @@ async def handle_employer_no_workers_followup(phone: str, text: str, temp_data: 
         app_base_url=app_base_url,
         payment_enabled=payment_enabled,
         geo_max_radius_km=geo_max_radius_km,
+        similarity_threshold=similarity_threshold,
     )
 
 
@@ -669,7 +689,8 @@ async def handle_employer_followup_reply(phone: str, text: str, temp_data: dict,
                                            max_results: int = 5,
                                            app_base_url: str = "",
                                            payment_enabled: bool = True,
-                                           geo_max_radius_km: float = 15.0) -> None:
+                                           geo_max_radius_km: float = 15.0,
+                                           similarity_threshold: float = 0.65) -> None:
     """EMPLOYER_FOLLOWUP_REPLY: classifies the employer's response to the 24h check-in."""
     lang = _get_lang(temp_data)
     cleaned = clean_text(text)
@@ -711,6 +732,8 @@ async def handle_employer_followup_reply(phone: str, text: str, temp_data: dict,
             "_shown_worker_ids": temp_data.get("_shown_worker_ids") or [],
             "_free_retry": True,
         }
+        if temp_data.get("_is_worker"):
+            preserved["_is_worker"] = True
         await update_conversation_state(phone, "EMPLOYER_QUERY", preserved)
         return
 
@@ -725,6 +748,8 @@ async def handle_employer_followup_reply(phone: str, text: str, temp_data: dict,
         "_shown_worker_ids": temp_data.get("_shown_worker_ids") or [],
         "_free_retry": True,
     }
+    if temp_data.get("_is_worker"):
+        preserved["_is_worker"] = True
     await update_conversation_state(phone, "EMPLOYER_QUERY", preserved)
     await handle_employer_query(
         phone, cleaned, preserved,
@@ -733,6 +758,7 @@ async def handle_employer_followup_reply(phone: str, text: str, temp_data: dict,
         app_base_url=app_base_url,
         payment_enabled=payment_enabled,
         geo_max_radius_km=geo_max_radius_km,
+        similarity_threshold=similarity_threshold,
     )
 
 
@@ -823,7 +849,8 @@ async def handle_employer_search_again(phone: str, text: str, temp_data: dict,
                                          max_results: int = 5,
                                          app_base_url: str = "",
                                          payment_enabled: bool = True,
-                                         geo_max_radius_km: float = 15.0) -> None:
+                                         geo_max_radius_km: float = 15.0,
+                                         similarity_threshold: float = 0.65) -> None:
     """EMPLOYER_SEARCH_AGAIN: after a successful delivery, the employer can start another search."""
     lang = _get_lang(temp_data)
     cleaned = clean_text(text)
@@ -836,12 +863,14 @@ async def handle_employer_search_again(phone: str, text: str, temp_data: dict,
         await send_message(phone, WELCOME_LANGUAGE_SELECT)
         return
 
-    if lower in ("new", "nayi", "naya", "fresh", "nayi", "navi"):
+    if lower in ("new", "nayi", "naya", "fresh", "navi"):
         preserved = {
             "language": lang,
             "intent": "employer",
             "_shown_worker_ids": temp_data.get("_shown_worker_ids") or [],
         }
+        if temp_data.get("_is_worker"):
+            preserved["_is_worker"] = True
         await update_conversation_state(phone, "EMPLOYER_QUERY", preserved)
         await send_message(phone, get_message(EMPLOYER_ASK_QUERY, lang))
         return
@@ -855,7 +884,10 @@ async def handle_employer_search_again(phone: str, text: str, temp_data: dict,
         "_app_base_url": temp_data.get("_app_base_url", app_base_url),
         "_payment_enabled": temp_data.get("_payment_enabled", payment_enabled),
         "_geo_max_radius_km": temp_data.get("_geo_max_radius_km", geo_max_radius_km),
+        "_similarity_threshold": temp_data.get("_similarity_threshold", similarity_threshold),
     }
+    if temp_data.get("_is_worker"):
+        preserved["_is_worker"] = True
     await update_conversation_state(phone, "EMPLOYER_QUERY", preserved)
     await handle_employer_query(
         phone, cleaned, preserved,
@@ -864,4 +896,5 @@ async def handle_employer_search_again(phone: str, text: str, temp_data: dict,
         app_base_url=app_base_url,
         payment_enabled=payment_enabled,
         geo_max_radius_km=geo_max_radius_km,
+        similarity_threshold=similarity_threshold,
     )
