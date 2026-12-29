@@ -28,7 +28,7 @@ from integrations.supabase_client import (
     create_worker_leads, mark_search_followup, create_rating,
     get_employer_report_count,
 )
-from integrations.whatsapp import send_message, send_image, send_audio, send_typing
+from integrations.whatsapp import send_message, send_image, send_audio, send_typing_bg
 from integrations.razorpay_client import create_payment_link
 from matching.engine import find_workers, format_results_message, serialize_results
 from utils.text import clean_text, extract_number, is_affirmative, is_negative
@@ -251,11 +251,8 @@ async def handle_employer_query(phone: str, text: str, temp_data: dict,
         await send_message(phone, get_message(EMPLOYER_BLOCKED, lang))
         return
 
-    # ── Native typing indicator while the pipeline runs ────────────
-    # The full pipeline (LLM extract → embed → geocode → DB) can take
-    # 10-30 s; WhatsApp's own "typing…" replaces the old filler message
-    # and clears itself the moment the reply lands.
-    await send_typing(phone, 30000)
+    # ── Non-blocking typing indicator while the pipeline runs ──────
+    send_typing_bg(phone, 30000)
 
     track(phone, analytics.EMPLOYER_SEARCH_STARTED, {"raw_query": cleaned[:100]})
 
@@ -329,7 +326,7 @@ async def handle_employer_location(phone: str, text: str, temp_data: dict) -> No
         return
 
     # ── Typing indicator (same pattern as handle_employer_query) ──
-    await send_typing(phone, 30000)
+    send_typing_bg(phone, 30000)
 
     try:
         extracted = await extract_employer_query(cleaned)

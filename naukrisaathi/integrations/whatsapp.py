@@ -53,15 +53,23 @@ async def send_message(phone: str, text: str) -> bool:
     return True
 
 
-async def send_typing(phone: str, duration_ms: int = 12000) -> bool:
+async def send_typing(phone: str, duration_ms: int = 12000,
+                      live_lid: str | None = None) -> bool:
     """
     Show WhatsApp's native typing indicator instead of a "processing…"
-    message. Clears automatically when the reply lands or the duration
-    expires. Best-effort: a failure never blocks the actual reply.
+    message. Best-effort: a failure never blocks the actual reply.
     """
     if _mode == "meta":
         return await meta_client.send_typing(phone, duration_ms)
-    return await evolution_client.send_typing(phone, duration_ms)
+    return await evolution_client.send_typing(phone, duration_ms, live_lid=live_lid)
+
+
+def send_typing_bg(phone: str, duration_ms: int = 12000,
+                   live_lid: str | None = None) -> None:
+    """Fire-and-forget typing indicator that never blocks webhook processing."""
+    if _mode == "meta":
+        return
+    evolution_client.send_typing_bg(phone, duration_ms, live_lid=live_lid)
 
 
 async def send_image(phone: str, image_url: str, caption: str = "") -> bool:
@@ -90,7 +98,8 @@ async def send_audio(phone: str, audio_url: str) -> bool:
 
 async def download_media(media_url: str | None = None,
                           media_id: str | None = None,
-                          message_id: str | None = None) -> bytes | None:
+                          message_id: str | None = None,
+                          message_key: dict | None = None) -> bytes | None:
     """Download media from WhatsApp. Uses the appropriate client method."""
     if _mode == "meta":
         if media_id:
@@ -99,7 +108,11 @@ async def download_media(media_url: str | None = None,
     else:
         # Evolution: use base64 endpoint FIRST (direct URLs are encrypted on v2.x)
         if message_id:
-            data = await evolution_client.get_media_base64(message_id)
+            remote_jid = message_key.get("remoteJid") if isinstance(message_key, dict) else None
+            from_me = bool(message_key.get("fromMe", False)) if isinstance(message_key, dict) else False
+            data = await evolution_client.get_media_base64(
+                message_id, remote_jid=remote_jid, from_me=from_me,
+            )
             if data:
                 return data
         # Fallback: try direct URL (may work on some setups)
@@ -110,9 +123,15 @@ async def download_media(media_url: str | None = None,
         return None
 
 
+def parse_webhook_all(payload: dict) -> list[dict]:
+    """Parse incoming webhook payload into 0 or more standardised messages."""
+    if _mode == "meta":
+        parsed = meta_client.parse_webhook(payload)
+        return [parsed] if parsed else []
+    return evolution_client.parse_webhook_all(payload)
+
+
 def parse_webhook(payload: dict) -> dict | None:
     """Parse incoming webhook payload from the active provider."""
-    if _mode == "meta":
-        return meta_client.parse_webhook(payload)
-    else:
-        return evolution_client.parse_webhook(payload)
+    items = parse_webhook_all(payload)
+    return items[0] if items else None

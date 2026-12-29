@@ -1105,3 +1105,38 @@ async def get_pending_notify_searches(skills: list[str], city: str,
     except Exception as e:
         log_error(logger, "Failed to fetch pending notify searches", error=str(e))
         return []
+
+
+# ─── WhatsApp LID Mapping (Evolution API fallback) ────────────
+
+async def get_whatsapp_lid(phone: str) -> str | None:
+    """Return the persisted @lid JID for a normalised phone, or None."""
+    if not phone or _client is None:
+        return None
+    try:
+        result = _client.table("whatsapp_lids").select("lid").eq(
+            "phone", phone
+        ).limit(1).execute()
+        if result.data:
+            lid = (result.data[0].get("lid") or "").strip()
+            return lid if lid.endswith("@lid") else None
+        return None
+    except Exception as e:
+        log_error(logger, "Failed to get WhatsApp LID", phone=phone, error=str(e))
+        return None
+
+
+async def upsert_whatsapp_lid(phone: str, lid: str) -> bool:
+    """Persist a phone -> @lid mapping (used as fallback across restarts)."""
+    if not phone or not lid or not lid.endswith("@lid") or _client is None:
+        return False
+    try:
+        _client.table("whatsapp_lids").upsert({
+            "phone": phone,
+            "lid": lid,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }, on_conflict="phone").execute()
+        return True
+    except Exception as e:
+        log_error(logger, "Failed to upsert WhatsApp LID", phone=phone, error=str(e))
+        return False

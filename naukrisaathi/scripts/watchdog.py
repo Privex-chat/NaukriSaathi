@@ -90,6 +90,8 @@ async def _check_whatsapp() -> str | None:
         state = await get_connection_state()
         if state is None:
             return "Evolution API unreachable (WhatsApp gateway down?)"
+        if state == "license_required":
+            return "Evolution API v2.4.0 needs license activation (HTTP 503 LICENSE_REQUIRED)"
         if state != "open":
             return f"WhatsApp instance state = {state!r} (needs re-link / QR scan)"
         return None

@@ -286,6 +286,22 @@ CREATE INDEX IF NOT EXISTS idx_messages_created
   ON messages (created_at);
 
 
+-- ─── WhatsApp LID Mapping Cache ───────────────────────────
+-- Persists phone -> @lid mappings observed live from Evolution API
+-- as a restart-safe fallback for /chat/sendPresence typing indicators.
+
+CREATE TABLE IF NOT EXISTS whatsapp_lids (
+  phone       TEXT PRIMARY KEY,
+  lid         TEXT NOT NULL,
+  updated_at  TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_whatsapp_lids_lid
+  ON whatsapp_lids (lid);
+
+ALTER TABLE whatsapp_lids ENABLE ROW LEVEL SECURITY;
+
+
 -- ─── Storage buckets ──────────────────────────────────────
 -- worker-media: public — photos + voice intros forwarded to employers.
 -- verification-ids: PRIVATE — ID documents, admin-only via signed URLs.

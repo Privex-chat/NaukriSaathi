@@ -166,6 +166,9 @@ async def lifespan(app: FastAPI):
     await _send_startup_alert()
     yield
     log_info(logger, "Shutting down NaukriSaathi...")
+    if settings.whatsapp_mode == "evolution":
+        from integrations.evolution_client import close_evolution
+        await close_evolution()
 
 
 async def _send_startup_alert() -> None:
@@ -178,7 +181,8 @@ async def _send_startup_alert() -> None:
         wa_state = ""
         if settings.whatsapp_mode == "evolution":
             from integrations.evolution_client import get_connection_state
-            wa_state = f" ({await get_connection_state()})"
+            state = await get_connection_state()
+            wa_state = f" ({state or 'unreachable'})"
         from integrations.whatsapp import send_message
         sent = await send_message(
             admin,
@@ -262,149 +266,157 @@ async def webhook_receive(request: Request):
         return JSONResponse({"status": "ok"})
 
     try:
-        from integrations.whatsapp import parse_webhook
-        parsed = parse_webhook(body)
+        from integrations.whatsapp import parse_webhook_all
+        parsed_items = parse_webhook_all(body)
 
-        if not parsed:
+        if not parsed_items:
             return JSONResponse({"status": "ok"})
 
-        phone_raw = parsed.get("phone_raw", "")
-        phone = normalise_phone(phone_raw)
-        if not phone:
-            log_error(logger, "Could not normalise phone", raw=phone_raw)
-            return JSONResponse({"status": "ok"})
-
-        message_id = parsed.get("message_id", "")
-
-        # ── DEDUP: Skip if we already processed this message ──
-        if is_duplicate_message(message_id):
-            return JSONResponse({"status": "ok"})
-
-        # ── RATE LIMIT: Throttle spammy users ──
-        if is_rate_limited(phone):
-            from utils.analytics import track
-            import utils.analytics as analytics
-            track(phone, analytics.RATE_LIMITED)
-            return JSONResponse({"status": "ok"})
-
-        msg_type = parsed.get("type", "text")
-        text = parsed.get("text", "")
-        media_url = parsed.get("media_url")
-        media_id = parsed.get("media_id")
-
-        log_info(logger, "Incoming message",
-                 phone=phone, type=msg_type,
-                 text_preview=text[:80] if text else "",
-                 platform=parsed.get("platform"))
-
-        # ── LLM BUDGET: cap per-phone daily LLM/transcription spend ──
-        # Text turns hit the entity extractor; block over-budget phones
-        # before any LLM call. Voice-note budget is enforced in the
-        # transcription branch below; raw media uploads in the media
-        # states cost no LLM and are exempt.
-        if msg_type == "text" and text:
-            if not consume_llm_budget(phone):
-                await _send_budget_notice(phone)
-                return JSONResponse({"status": "ok"})
-
-            # Native "typing…" indicator while we process — replaces the
-            # old "wait, searching…" filler messages. Auto-clears when the
-            # reply lands or after the delay, whichever comes first.
-            from integrations.whatsapp import send_typing
-            await send_typing(phone, 12000)
-
-        # States where raw media bytes are consumed directly (photo / voice
-        # intro / ID document) instead of being transcribed.
-        _MEDIA_STATES = ("WORKER_MEDIA", "WORKER_VERIFY_ID")
-
-        media_bytes = None
-
-        # Handle media messages (voice notes + images)
-        if msg_type in ("audio", "image"):
-            from integrations.supabase_client import get_conversation as _gc
-            _cv = await _gc(phone)
-            _state = (_cv or {}).get("state", "IDLE")
-            _td = (_cv or {}).get("temp_data", {})
-            if isinstance(_td, str):
-                try:
-                    _td = json.loads(_td)
-                except Exception:
-                    _td = {}
-            _lang = (_td or {}).get("language", "hinglish") if isinstance(_td, dict) else "hinglish"
-
-            from integrations.whatsapp import download_media
-
-            if msg_type == "audio":
-                from utils.analytics import track
-                import utils.analytics as analytics
-                track(phone, analytics.VOICE_NOTE_RECEIVED)
-
-                if _state in _MEDIA_STATES:
-                    # Voice intro — raw bytes, no transcription needed.
-                    media_bytes = await download_media(
-                        media_url=media_url, media_id=media_id,
-                        message_id=message_id,
-                    )
-                else:
-                    # Transcription (Whisper) costs money — enforce budget.
-                    if not consume_llm_budget(phone):
-                        await _send_budget_notice(phone, _lang)
-                        return JSONResponse({"status": "ok"})
-
-                    # Native typing indicator instead of a "voice mila,
-                    # ruko…" filler — download + transcription takes 5-10 s.
-                    from integrations.whatsapp import send_typing
-                    await send_typing(phone, 20000)
-
-                    audio_bytes = await download_media(
-                        media_url=media_url, media_id=media_id,
-                        message_id=message_id,
-                    )
-                    if audio_bytes:
-                        from intelligence.voice_pipeline import transcribe
-                        text = await transcribe(audio_bytes)
-                        log_info(logger, "Voice transcribed", phone=phone,
-                                 text=text[:80] if text else "")
-                    if not text:
-                        text = ""
-
-            else:  # image — profile photo or ID document
-                media_bytes = await download_media(
-                    media_url=media_url, media_id=media_id,
-                    message_id=message_id,
-                )
-
-        # ── MESSAGE LOG: record the inbound turn (fire-and-forget) ──
-        # Voice notes log their transcript; raw media logs a marker.
-        from integrations.supabase_client import log_message_bg
-        if msg_type == "audio":
-            log_message_bg(phone, "in", f"[voice] {text}".strip(), "audio")
-        elif msg_type == "image":
-            log_message_bg(phone, "in", "[image]", "image")
-        else:
-            log_message_bg(phone, "in", text, "text")
-
-        # ── PER-PHONE LOCK: Prevent concurrent state machine corruption ──
-        async with get_phone_lock(phone):
-            from bot.router import route_message
-            await route_message(
-                phone=phone,
-                text=text,
-                msg_type=msg_type,
-                media_bytes=media_bytes,
-                search_price_paise=settings.search_price_paise,
-                language_filter_price_paise=settings.language_filter_price_paise,
-                max_results=settings.max_results_per_search,
-                app_base_url=settings.app_base_url,
-                similarity_threshold=settings.similarity_threshold,
-                payment_enabled=settings.payment_enabled,
-                geo_max_radius_km=settings.geo_max_radius_km,
-            )
+        for parsed in parsed_items:
+            await _handle_parsed_message(parsed)
 
     except Exception as e:
         log_error(logger, "Webhook processing error", error=str(e))
 
     return JSONResponse({"status": "ok"})
+
+
+async def _handle_parsed_message(parsed: dict) -> None:
+    phone_raw = parsed.get("phone_raw", "")
+    phone = normalise_phone(phone_raw)
+    if not phone:
+        log_error(logger, "Could not normalise phone", raw=phone_raw)
+        return
+
+    message_id = parsed.get("message_id", "")
+    message_key = parsed.get("message_key")
+    live_lid = parsed.get("lid")
+
+    # ── DEDUP: Skip if we already processed this message ──
+    if is_duplicate_message(message_id):
+        return
+
+    # ── RATE LIMIT: Throttle spammy users ──
+    if is_rate_limited(phone):
+        from utils.analytics import track
+        import utils.analytics as analytics
+        track(phone, analytics.RATE_LIMITED)
+        return
+
+    msg_type = parsed.get("type", "text")
+    text = parsed.get("text", "")
+    media_url = parsed.get("media_url")
+    media_id = parsed.get("media_id")
+
+    if msg_type == "text" and not text.strip():
+        return
+
+    log_info(logger, "Incoming message",
+             phone=phone, type=msg_type,
+             text_preview=text[:80] if text else "",
+             platform=parsed.get("platform"))
+
+    # ── LLM BUDGET: cap per-phone daily LLM/transcription spend ──
+    # Text turns hit the entity extractor; block over-budget phones
+    # before any LLM call. Voice-note budget is enforced in the
+    # transcription branch below; raw media uploads in the media
+    # states cost no LLM and are exempt.
+    if msg_type == "text" and text:
+        if not consume_llm_budget(phone):
+            await _send_budget_notice(phone)
+            return
+
+        # Non-blocking native "typing…" indicator (never stalls /webhook).
+        from integrations.whatsapp import send_typing_bg
+        send_typing_bg(phone, 12000, live_lid=live_lid)
+
+    # States where raw media bytes are consumed directly (photo / voice
+    # intro / ID document) instead of being transcribed.
+    _MEDIA_STATES = ("WORKER_MEDIA", "WORKER_VERIFY_ID")
+
+    media_bytes = None
+
+    # Handle media messages (voice notes + images)
+    if msg_type in ("audio", "image"):
+        from integrations.supabase_client import get_conversation as _gc
+        _cv = await _gc(phone)
+        _state = (_cv or {}).get("state", "IDLE")
+        _td = (_cv or {}).get("temp_data", {})
+        if isinstance(_td, str):
+            try:
+                _td = json.loads(_td)
+            except Exception:
+                _td = {}
+        _lang = (_td or {}).get("language", "hinglish") if isinstance(_td, dict) else "hinglish"
+
+        from integrations.whatsapp import download_media, send_typing_bg
+
+        if msg_type == "audio":
+            from utils.analytics import track
+            import utils.analytics as analytics
+            track(phone, analytics.VOICE_NOTE_RECEIVED)
+
+            if _state in _MEDIA_STATES:
+                send_typing_bg(phone, 12000, live_lid=live_lid)
+                # Voice intro — raw bytes, no transcription needed.
+                media_bytes = await download_media(
+                    media_url=media_url, media_id=media_id,
+                    message_id=message_id, message_key=message_key,
+                )
+            else:
+                # Transcription (Whisper) costs money — enforce budget.
+                if not consume_llm_budget(phone):
+                    await _send_budget_notice(phone, _lang)
+                    return
+
+                # Non-blocking typing indicator while downloading + transcribing.
+                send_typing_bg(phone, 20000, live_lid=live_lid)
+
+                audio_bytes = await download_media(
+                    media_url=media_url, media_id=media_id,
+                    message_id=message_id, message_key=message_key,
+                )
+                if audio_bytes:
+                    from intelligence.voice_pipeline import transcribe
+                    text = await transcribe(audio_bytes)
+                    log_info(logger, "Voice transcribed", phone=phone,
+                             text=text[:80] if text else "")
+                if not text:
+                    text = ""
+
+        elif _state in _MEDIA_STATES:  # image — only download in media states
+            send_typing_bg(phone, 12000, live_lid=live_lid)
+            media_bytes = await download_media(
+                media_url=media_url, media_id=media_id,
+                message_id=message_id, message_key=message_key,
+            )
+
+    # ── MESSAGE LOG: record the inbound turn (fire-and-forget) ──
+    # Voice notes log their transcript; raw media logs a marker.
+    from integrations.supabase_client import log_message_bg
+    if msg_type == "audio":
+        log_message_bg(phone, "in", f"[voice] {text}".strip(), "audio")
+    elif msg_type == "image":
+        log_message_bg(phone, "in", "[image]", "image")
+    else:
+        log_message_bg(phone, "in", text, "text")
+
+    # ── PER-PHONE LOCK: Prevent concurrent state machine corruption ──
+    async with get_phone_lock(phone):
+        from bot.router import route_message
+        await route_message(
+            phone=phone,
+            text=text,
+            msg_type=msg_type,
+            media_bytes=media_bytes,
+            search_price_paise=settings.search_price_paise,
+            language_filter_price_paise=settings.language_filter_price_paise,
+            max_results=settings.max_results_per_search,
+            app_base_url=settings.app_base_url,
+            similarity_threshold=settings.similarity_threshold,
+            payment_enabled=settings.payment_enabled,
+            geo_max_radius_km=settings.geo_max_radius_km,
+        )
 
 
 @app.get("/payment-callback")
