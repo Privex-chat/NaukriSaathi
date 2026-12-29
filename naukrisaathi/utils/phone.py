@@ -22,8 +22,8 @@ def normalise_phone(raw: str) -> str | None:
     if not raw:
         return None
 
-    # Strip WhatsApp JID suffix
-    cleaned = raw.split("@")[0]
+    # Strip WhatsApp JID suffix and any :device suffix
+    cleaned = raw.split("@", 1)[0].split(":", 1)[0]
 
     # Remove all non-digit characters
     cleaned = re.sub(r"\D", "", cleaned)

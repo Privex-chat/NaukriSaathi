@@ -16,6 +16,7 @@ from utils.logger import get_logger, log_info, log_warning, log_error
 from utils.phone import normalise_phone
 from utils.request_guard import (
     is_duplicate_message, get_phone_lock, is_rate_limited, consume_llm_budget,
+    is_llm_budget_exceeded,
     set_current_llm_phone, reset_current_llm_phone, LLMBudgetExceededError,
 )
 
@@ -187,6 +188,8 @@ async def lifespan(app: FastAPI):
     if settings.whatsapp_mode == "evolution":
         from integrations.evolution_client import close_evolution
         await close_evolution()
+    from intelligence.geo_service import close_geo
+    await close_geo()
 
 
 async def _send_startup_alert() -> None:
@@ -398,8 +401,9 @@ async def _handle_parsed_message(parsed: dict) -> None:
                     message_id=message_id, message_key=message_key,
                 )
             else:
-                # Transcription (Whisper) costs money — enforce budget.
-                if not consume_llm_budget(phone):
+                # Check budget BEFORE downloading audio (avoids abuse downloads
+                # while only consuming a budget unit if download succeeds).
+                if is_llm_budget_exceeded(phone):
                     await _send_budget_notice(phone, _lang)
                     return
 
@@ -411,6 +415,9 @@ async def _handle_parsed_message(parsed: dict) -> None:
                     message_id=message_id, message_key=message_key,
                 )
                 if audio_bytes:
+                    if not consume_llm_budget(phone):
+                        await _send_budget_notice(phone, _lang)
+                        return
                     from intelligence.voice_pipeline import transcribe
                     text = await transcribe(audio_bytes)
                     log_info(logger, "Voice transcribed", phone=phone,
@@ -589,8 +596,10 @@ async def _process_payment(payment_link_id: str, payment_id: str):
             return
 
         # Mark payment and search as paid (safe to repeat on retry)
-        await update_payment_status(payment_link_id, "paid")
-        await update_search(search_id, {"paid": True, "payment_id": payment_id})
+        if not await update_payment_status(payment_link_id, "paid"):
+            log_error(logger, "Failed to update payment status", link_id=payment_link_id)
+        if not await update_search(search_id, {"paid": True, "payment_id": payment_id}):
+            log_error(logger, "Failed to mark search paid", search_id=search_id)
 
         convo = await get_conversation(employer_phone)
         convo_state = (convo or {}).get("state", "IDLE")
@@ -621,6 +630,8 @@ async def _process_payment(payment_link_id: str, payment_id: str):
             "verified_only": bool(search.get("verified_only")),
             "job_type": search.get("job_type"),
         }
+        if convo_temp.get("_is_worker") or (convo and convo.get("user_type") == "worker"):
+            temp_data["_is_worker"] = True
 
         # Track payment completion
         from utils.analytics import track

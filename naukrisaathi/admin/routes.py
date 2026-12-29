@@ -326,6 +326,7 @@ async def dashboard(request: Request, username: str = Depends(verify_admin)):
 @router.get("/workers", response_class=HTMLResponse)
 async def workers_page(request: Request, page: int = 1,
                         city: str = "", skill: str = "",
+                        message: str = "",
                         username: str = Depends(verify_admin)):
     page = max(1, page)
     per_page = 20
@@ -362,6 +363,7 @@ async def workers_page(request: Request, page: int = 1,
         "skill_dist": skill_dist,
         "city_dist": city_dist,
         "pending_count": pending_count,
+        "message": message,
     })
 
 
@@ -371,14 +373,21 @@ async def toggle_worker(phone: str = Form(...), active: str = Form(...),
                          skill: str = Form(""),
                          username: str = Depends(verify_admin)):
     from urllib.parse import urlencode
-    is_active = active.lower() == "true"
-    await set_worker_active(phone, is_active)
-    await clear_worker_ping(phone)
     params = {"page": max(1, page)}
     if city:
         params["city"] = city
     if skill:
         params["skill"] = skill
+    existing = await get_worker_by_phone(phone)
+    if not existing or existing.get("name") == "[DELETED]":
+        params["message"] = "Cannot toggle deleted or missing worker"
+        return RedirectResponse(url=f"/admin/workers?{urlencode(params)}", status_code=303)
+    is_active = active.lower() == "true"
+    ok = await set_worker_active(phone, is_active)
+    if not ok:
+        params["message"] = "Update failed — see server logs"
+        return RedirectResponse(url=f"/admin/workers?{urlencode(params)}", status_code=303)
+    await clear_worker_ping(phone)
     return RedirectResponse(url=f"/admin/workers?{urlencode(params)}", status_code=303)
 
 
@@ -630,6 +639,7 @@ async def workers_add_submit(
             "rating_sum": 0,
             "rating_count": 0,
             "last_pinged_at": None,
+            "embedding": None,
         }
         created = await update_worker(norm_phone, reset_data)
     else:
@@ -830,6 +840,10 @@ async def approvals_decide(phone: str = Form(...), decision: str = Form(...),
             status_code=303)
     approved = decision == "approve"
     worker = await get_worker_by_phone(phone)
+    if not worker or worker.get("name") == "[DELETED]":
+        return RedirectResponse(
+            url=f"/admin/approvals?{urlencode({'message': 'Worker deleted or not found'})}",
+            status_code=303)
     ok = await set_approval_result(phone, approved)
     if not ok:
         return RedirectResponse(

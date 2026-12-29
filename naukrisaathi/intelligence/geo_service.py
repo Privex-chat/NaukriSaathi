@@ -120,6 +120,18 @@ def init_geo():
     _load_cache()
 
 
+async def close_geo() -> None:
+    """Close the pooled Nominatim HTTP client on shutdown."""
+    global _http_client, _http_client_loop
+    if _http_client is not None and not _http_client.is_closed:
+        try:
+            await _http_client.aclose()
+        except Exception:
+            pass
+    _http_client = None
+    _http_client_loop = None
+
+
 def _cache_key(area: str, city: str) -> str:
     """Normalise cache key."""
     parts = []

@@ -29,5 +29,5 @@ sentence-transformers==3.0.1 # paraphrase-multilingual-MiniLM-L12-v2, 384-dim
 # Local Whisper ("small" model) used when the Groq hosted Whisper endpoint
 # is down or rate-limits us. Loaded lazily on first failure — no cost at
 # import time. Without this, voice notes would be dropped entirely on Groq
-# outages. See intelligence/voice_pipeline.py:_load_local_whisper.
+# outages. See intelligence/voice_pipeline.py:_transcribe_local_sync.
 openai-whisper

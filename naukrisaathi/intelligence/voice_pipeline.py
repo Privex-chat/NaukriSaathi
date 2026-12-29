@@ -24,23 +24,27 @@ _local_whisper_model = None
 _whisper_lock = threading.Lock()
 
 
-def _load_local_whisper():
-    """Lazy-load local Whisper model as fallback (thread-safe)."""
-    global _local_whisper_model
-    if _local_whisper_model is None:
-        with _whisper_lock:
-            if _local_whisper_model is None:
-                log_info(logger, "Loading local Whisper model (fallback)...")
-                import whisper
-                _local_whisper_model = whisper.load_model("small")
-                log_info(logger, "Local Whisper model loaded")
-    return _local_whisper_model
+def _detect_audio_ext(audio_bytes: bytes) -> str:
+    """Infer audio container extension from magic bytes (defaults to .ogg)."""
+    if audio_bytes.startswith(b"OggS"):
+        return ".ogg"
+    if audio_bytes.startswith(b"ID3") or (
+        len(audio_bytes) >= 2 and audio_bytes[0] == 0xFF and (audio_bytes[1] & 0xE0) == 0xE0
+    ):
+        return ".mp3"
+    if len(audio_bytes) >= 12 and audio_bytes[4:8] == b"ftyp":
+        return ".m4a"
+    if len(audio_bytes) >= 12 and audio_bytes[:4] == b"RIFF" and audio_bytes[8:12] == b"WAVE":
+        return ".wav"
+    if audio_bytes.startswith(b"\x1a\x45\xdf\xa3"):
+        return ".webm"
+    return ".ogg"
 
 
-def _transcribe_local_sync(audio_bytes: bytes, language: str | None) -> str:
+def _transcribe_local_sync(audio_bytes: bytes, language: str | None, ext: str = ".ogg") -> str:
     tmp_path: str | None = None
     try:
-        with tempfile.NamedTemporaryFile(suffix=".ogg", delete=False) as f:
+        with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as f:
             f.write(audio_bytes)
             tmp_path = f.name
 
@@ -81,11 +85,13 @@ async def transcribe(audio_bytes: bytes, language: str | None = None) -> str:
         log_warning(logger, "Empty audio bytes received")
         return ""
 
+    ext = _detect_audio_ext(audio_bytes)
+
     # Primary: Groq Whisper API (auto-detect language)
     try:
         text = await groq_client.transcribe_audio(
             audio_bytes=audio_bytes,
-            filename="voice_note.ogg",
+            filename=f"voice_note{ext}",
             language=language,   # None = auto-detect
         )
         if text:
@@ -97,7 +103,7 @@ async def transcribe(audio_bytes: bytes, language: str | None = None) -> str:
 
     # Fallback: Local Whisper (offloaded off event loop, thread-safe)
     try:
-        text = await asyncio.to_thread(_transcribe_local_sync, audio_bytes, language)
+        text = await asyncio.to_thread(_transcribe_local_sync, audio_bytes, language, ext)
         log_info(logger, "Transcription via local Whisper success", text_len=len(text))
         return text
     except Exception as e:

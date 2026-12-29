@@ -115,7 +115,8 @@ async def run() -> None:
             # Skip blocked employers (3+ distinct worker reports in 90 days).
             if await get_employer_report_count(employer_phone) >= 3:
                 log_info(logger, "Skipping follow-up for blocked employer", phone=employer_phone)
-                await mark_search_followup(search_id, "no_reply")
+                if not await mark_search_followup(search_id, "skipped"):
+                    log_error(logger, "Failed to mark blocked followup skipped", search_id=search_id)
                 continue
 
             # Pull conversation to respect language preference. Don't interrupt
@@ -146,7 +147,8 @@ async def run() -> None:
                 print(f"  ❌ Send failed: {employer_phone} (search {search_id[:8]})")
                 continue
 
-            await mark_search_followup(search_id, "asked")
+            if not await mark_search_followup(search_id, "asked"):
+                log_error(logger, "Failed to mark followup asked", search_id=search_id)
 
             if safe_to_move:
                 # Stash the search_id so the reply handler can mark it positive/retry.

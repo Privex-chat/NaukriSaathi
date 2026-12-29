@@ -153,14 +153,16 @@ async def send_digests() -> None:
             worker = await get_worker_by_phone(worker_phone)
             if not worker or worker.get("name") == "[DELETED]":
                 log_error(logger, "Worker not found for digest", phone=worker_phone)
-                await mark_leads_failed(lead_ids)
+                if not await mark_leads_failed(lead_ids):
+                    log_error(logger, "Failed to mark leads failed", phone=worker_phone)
                 failed_count += 1
                 continue
 
             if not worker.get("is_active", True) or worker.get("approval_status") != "approved":
                 # Explicitly paused or unapproved workers should not receive lead digests.
                 log_info(logger, "Skipping inactive/unapproved worker", phone=worker_phone)
-                await mark_leads_skipped(lead_ids)
+                if not await mark_leads_skipped(lead_ids):
+                    log_error(logger, "Failed to mark leads skipped", phone=worker_phone)
                 continue
 
             worker_lang = await get_user_language(worker_phone)
@@ -170,7 +172,8 @@ async def send_digests() -> None:
             try:
                 ok = await send_message(worker_phone, message_text)
                 if ok:
-                    await mark_leads_notified(lead_ids)
+                    if not await mark_leads_notified(lead_ids):
+                        log_error(logger, "Failed to mark leads notified", phone=worker_phone)
                     sent_count += 1
                     track(worker_phone, analytics.WORKER_LEAD_NOTIFICATION_SENT, {
                         "lead_count": len(worker_leads_list),
@@ -179,12 +182,14 @@ async def send_digests() -> None:
                     print(f"  ✅ Digest sent: {worker.get('name', 'Worker')} "
                           f"({worker_phone}) — {len(worker_leads_list)} lead(s)")
                 else:
-                    await mark_leads_failed(lead_ids)
+                    if not await mark_leads_failed(lead_ids):
+                        log_error(logger, "Failed to mark leads failed", phone=worker_phone)
                     failed_count += 1
                     print(f"  ❌ Send failed: {worker_phone}")
             except Exception as e:
                 log_error(logger, "Digest send error", phone=worker_phone, error=str(e))
-                await mark_leads_failed(lead_ids)
+                if not await mark_leads_failed(lead_ids):
+                    log_error(logger, "Failed to mark leads failed", phone=worker_phone)
                 failed_count += 1
                 print(f"  ❌ Error: {worker_phone}: {e}")
 

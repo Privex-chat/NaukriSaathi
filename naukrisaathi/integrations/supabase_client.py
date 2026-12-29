@@ -327,13 +327,20 @@ def _purge_worker_storage(worker: dict) -> None:
                       phone=worker.get("phone"), error=str(e))
 
 
-# Column resets applied on both delete paths so no stale PII or references remain.
+# Column resets applied on erasure so no stale PII, queue membership, or
+# trust/rating state remains if the same phone ever re-registers later.
 _ERASURE_COLUMNS = {
     "photo_url": None,
     "voice_intro_url": None,
     "verification_id_url": None,
     "verification_status": "none",
     "is_verified": False,
+    "verified_at": None,
+    "approval_status": "rejected",
+    "approved_at": None,
+    "rating_sum": 0,
+    "rating_count": 0,
+    "service_radius": "nearby",
     "area": None,
     "city": "",
     "skill_raw": None,
@@ -408,6 +415,7 @@ async def delete_worker_by_phone(phone: str) -> bool:
         if worker:
             await _asyncio.to_thread(_purge_worker_storage, worker)
         get_client().table("workers").delete().eq("phone", phone).execute()
+        await _anonymize_worker_records(phone)
         return True
     except Exception as e:
         log_error(logger, "Failed to delete worker", phone=phone, error=str(e))
@@ -1248,7 +1256,7 @@ async def get_pending_approvals(gender: str | None = None,
         if city:
             query = query.ilike("city", f"%{city}%")
         if skill:
-            safe_skill = _safe_skill_key(skill)
+            safe_skill = _normalise_admin_skill_filter(skill)
             if not safe_skill:
                 log_warning(logger, "Rejected unsafe approval skill filter", skill=skill)
                 return []
@@ -1380,12 +1388,15 @@ async def upsert_whatsapp_lid(phone: str, lid: str) -> bool:
         return False
 
 
-async def delete_whatsapp_lid(phone: str) -> bool:
-    """Remove a stale persisted phone -> @lid mapping."""
+async def delete_whatsapp_lid(phone: str, lid: str | None = None) -> bool:
+    """Remove a stale persisted phone -> @lid mapping (optionally guarded by exact lid)."""
     if not phone or _client is None:
         return False
     try:
-        _client.table("whatsapp_lids").delete().eq("phone", phone).execute()
+        query = _client.table("whatsapp_lids").delete().eq("phone", phone)
+        if lid:
+            query = query.eq("lid", lid)
+        query.execute()
         return True
     except Exception as e:
         log_error(logger, "Failed to delete WhatsApp LID", phone=phone, error=str(e))

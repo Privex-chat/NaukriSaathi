@@ -34,7 +34,7 @@ from integrations.razorpay_client import create_payment_link
 from matching.engine import find_workers, format_results_message, serialize_results
 from utils.text import clean_text, extract_number, is_affirmative, is_negative
 from utils.request_guard import LLMBudgetExceededError
-from utils.logger import get_logger, log_info, log_error
+from utils.logger import get_logger, log_info, log_error, log_warning
 from utils.analytics import track
 import utils.analytics as analytics
 
@@ -318,7 +318,7 @@ async def handle_employer_location(phone: str, text: str, temp_data: dict) -> No
         temp_data["area"] = extracted_area
     if extracted_city:
         temp_data["city"] = extracted_city
-    elif not temp_data.get("city"):
+    elif not temp_data.get("city") and not extracted_area:
         temp_data["city"] = cleaned
 
     if not temp_data.get("area") and cleaned != temp_data.get("city"):
@@ -418,11 +418,15 @@ async def _check_and_offer_results(phone: str, temp_data: dict) -> None:
         temp_data.pop("_free_retry", None)
         await _send_worker_media(phone, workers)
 
-        await update_search(search_id, {
+        upd_payload = {
             "waived": True,
             "results_sent": len(workers),
             "results_data": json.dumps(serialize_results(workers)),
-        })
+        }
+        if not await update_search(search_id, upd_payload):
+            if not await update_search(search_id, upd_payload):
+                log_error(logger, "Failed to update free search after delivery",
+                          search_id=search_id, phone=phone)
         delivered_ids = [w.get("id") for w in workers if w.get("id")]
         merged = list(exclude_ids) + [i for i in delivered_ids if i not in exclude_ids]
         temp_data["_shown_worker_ids"] = merged
@@ -452,13 +456,18 @@ async def _check_and_offer_results(phone: str, temp_data: dict) -> None:
         await send_message(phone, get_message(GENERIC_ERROR, lang))
         return
 
-    await create_payment({
+    pay_record = await create_payment({
         "razorpay_id": payment["id"],
         "search_id": search_id,
         "employer_phone": phone,
         "amount_paise": search_price_paise,
         "status": "pending",
     })
+    if not pay_record:
+        log_error(logger, "Failed to persist payment record",
+                  search_id=search_id, link_id=payment["id"], phone=phone)
+        await send_message(phone, get_message(GENERIC_ERROR, lang))
+        return
 
     temp_data["payment_link_id"] = payment["id"]
     temp_data["payment_link_url"] = payment["short_url"]
@@ -543,11 +552,15 @@ async def handle_employer_payment_complete(phone: str, temp_data: dict,
         await _send_worker_media(phone, workers)
 
     if search_id:
-        await update_search(search_id, {
+        upd_payload = {
             "paid": True,
             "results_sent": len(workers),
             "results_data": json.dumps(serialize_results(workers)),
-        })
+        }
+        if not await update_search(search_id, upd_payload):
+            if not await update_search(search_id, upd_payload):
+                log_error(logger, "CRITICAL: Failed to persist paid delivery marker after send",
+                          search_id=search_id, phone=phone)
 
     delivered_ids = [w.get("id") for w in workers if w.get("id")]
     merged = list(exclude_ids) + [i for i in delivered_ids if i not in exclude_ids]
@@ -565,7 +578,7 @@ async def handle_employer_payment_complete(phone: str, temp_data: dict,
             log_error(logger, "Failed to create worker leads (paid path)", error=str(e))
 
     if update_convo_state:
-        await update_conversation_state(phone, "EMPLOYER_COMPLETE", temp_data)
+        await upsert_conversation(phone, "EMPLOYER_COMPLETE", temp_data, user_type="employer")
     elif isinstance(convo_temp_data, dict):
         # User moved on to a different flow while paying — keep their active state intact.
         convo_temp_data["_shown_worker_ids"] = merged
@@ -601,7 +614,7 @@ async def handle_employer_no_workers_followup(phone: str, text: str, temp_data: 
         notify_area = temp_data.get("notify_area") or temp_data.get("area", "")
         skill_display = get_canonical_display_name(notify_skill)
 
-        await create_search({
+        notify_rec = await create_search({
             "employer_phone": phone,
             "skill_query": temp_data.get("skill_raw", notify_skill),
             "canonical_skill": notify_skill,
@@ -617,6 +630,11 @@ async def handle_employer_no_workers_followup(phone: str, text: str, temp_data: 
             "results_sent": 0,
             "followup_sent": "pending_notify",
         })
+        if not notify_rec:
+            log_error(logger, "Failed to persist notify-me request",
+                      phone=phone, skill=notify_skill, city=notify_city)
+            await send_message(phone, get_message(GENERIC_ERROR, lang))
+            return
 
         track(phone, analytics.EMPLOYER_NOTIFY_REQUESTED, {
             "skill": notify_skill, "city": notify_city, "area": notify_area
@@ -662,8 +680,8 @@ async def handle_employer_followup_reply(phone: str, text: str, temp_data: dict,
     search_id = temp_data.get("_followup_search_id") or ""
 
     if is_affirmative(cleaned):
-        if search_id:
-            await mark_search_followup(search_id, "positive")
+        if search_id and not await mark_search_followup(search_id, "positive"):
+            log_warning(logger, "Failed to mark followup positive", search_id=search_id)
         track(phone, analytics.EMPLOYER_FOLLOWUP_POSITIVE, {"search_id": search_id})
 
         # Rating loop: ask which worker they hired, then a 1-5 score.
@@ -687,8 +705,8 @@ async def handle_employer_followup_reply(phone: str, text: str, temp_data: dict,
         return
 
     if is_negative(cleaned):
-        if search_id:
-            await mark_search_followup(search_id, "retry")
+        if search_id and not await mark_search_followup(search_id, "retry"):
+            log_warning(logger, "Failed to mark followup retry", search_id=search_id)
         track(phone, analytics.EMPLOYER_FOLLOWUP_RETRY, {"search_id": search_id})
         await send_message(phone, get_message(EMPLOYER_FOLLOWUP_RETRY_REPLY, lang))
         preserved = {
@@ -702,8 +720,8 @@ async def handle_employer_followup_reply(phone: str, text: str, temp_data: dict,
         await update_conversation_state(phone, "EMPLOYER_QUERY", preserved)
         return
 
-    if search_id:
-        await mark_search_followup(search_id, "retry")
+    if search_id and not await mark_search_followup(search_id, "retry"):
+        log_warning(logger, "Failed to mark followup retry", search_id=search_id)
     track(phone, analytics.EMPLOYER_FOLLOWUP_RETRY, {
         "search_id": search_id, "free_text": True
     })
@@ -784,17 +802,21 @@ async def handle_employer_rate_score(phone: str, text: str, temp_data: dict) -> 
 
     score = extract_number(cleaned) if cleaned else None
     if score is not None and 1 <= score <= 5 and picked.get("phone"):
-        await create_rating(
+        rated = await create_rating(
             search_id=search_id or None,
             employer_phone=phone,
             worker_id=picked.get("id"),
             worker_phone=picked["phone"],
             rating=score,
         )
-        track(phone, analytics.EMPLOYER_RATING_SUBMITTED, {
-            "worker_phone": picked["phone"], "rating": score,
-            "search_id": search_id,
-        })
+        if rated:
+            track(phone, analytics.EMPLOYER_RATING_SUBMITTED, {
+                "worker_phone": picked["phone"], "rating": score,
+                "search_id": search_id,
+            })
+        else:
+            log_warning(logger, "Rating insert skipped or failed",
+                        search_id=search_id, worker=picked["phone"])
         msg = get_message(RATE_THANKS, lang)
     else:
         # Unparseable — don't nag, just thank and move on.

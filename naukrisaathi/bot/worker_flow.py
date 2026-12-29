@@ -15,6 +15,7 @@ import asyncio
 import json
 import time
 import uuid
+from datetime import datetime, timezone
 from bot.messages import (
     get_message, GENERIC_ERROR, UPDATE_STARTED,
     WORKER_MEDIA_ASK, WORKER_MEDIA_PHOTO_SAVED, WORKER_MEDIA_VOICE_SAVED,
@@ -42,7 +43,7 @@ from integrations.supabase_client import (
     update_worker, update_worker_embedding, update_worker_geo,
     clear_worker_ping,
     upload_worker_media, upload_verification_id, set_verification_pending,
-    delete_media_object,
+    delete_media_object, VERIFICATION_BUCKET,
     get_pending_notify_searches, mark_search_followup, get_user_language,
     get_recent_lead_employers, create_employer_report,
 )
@@ -50,7 +51,7 @@ from utils.phone import normalise_phone, mask_phone
 from integrations.whatsapp import send_message
 from utils.text import clean_text, extract_number, is_affirmative, is_negative
 from utils.request_guard import LLMBudgetExceededError
-from utils.logger import get_logger, log_info, log_error
+from utils.logger import get_logger, log_info, log_error, log_warning
 from utils.analytics import track
 from utils.profile_score import get_completeness_nudge
 import utils.analytics as analytics
@@ -463,6 +464,8 @@ def _looks_like_non_value(text: str) -> bool:
         return True
     if any(ch.isdigit() for ch in text):
         return True
+    if extract_number(text) is not None:
+        return True
     if all(t in _GENDER_TOKENS or t in _KNOWN_LANG_TOKENS for t in tokens):
         return True
     return False
@@ -572,7 +575,7 @@ async def _show_confirmation(phone: str, temp_data: dict) -> None:
         gender_display = _GENDER_DISPLAY[gender].get(lang, gender.title())
     else:
         gender_display = get_message({
-            "hindi": "Male/Female? — बताओ", "english": "Male/Female? — tell me",
+            "hindi": "पुरुष/महिला? — बताओ", "english": "Male/Female? — tell me",
             "hinglish": "Male/Female? — batao", "punjabi": "Male/Female? — dasso",
             "marathi": "Male/Female? — सांगा",
         }, lang)
@@ -647,11 +650,12 @@ async def _save_worker_profile(phone: str, temp_data: dict) -> None:
     canonical = temp_data.get("canonical_skill", "")
 
     existing = await get_worker_by_phone(phone)
+    is_tombstone = bool(existing and existing.get("name") == "[DELETED]")
 
-    # Preserve secondary skills across updates — new/changed primary goes
-    # first, existing extras follow (capped at 3 per the product rule).
+    # Preserve secondary skills across live updates only (never from tombstones) —
+    # new/changed primary goes first, existing extras follow (capped at 3).
     skills = [canonical]
-    if existing:
+    if existing and not is_tombstone:
         for s in (existing.get("skills") or []):
             if s and s != canonical and s not in skills:
                 skills.append(s)
@@ -671,13 +675,50 @@ async def _save_worker_profile(phone: str, temp_data: dict) -> None:
     if temp_data.get("gender") in ("male", "female"):
         worker_data["gender"] = temp_data["gender"]
 
-    if existing:
+    was_paused = False
+    if existing and not is_tombstone:
         # Update path: preserve is_active (paused stays paused), plus media,
         # verification, rating, approval, skill_tags, and service_radius.
-        await update_worker(phone, worker_data)
+        ok = await update_worker(phone, worker_data)
+        if not ok:
+            log_error(logger, "Failed to update worker", phone=phone)
+            await send_message(phone, get_message(GENERIC_ERROR, lang))
+            return
         await clear_worker_ping(phone)
         log_info(logger, "Worker profile updated", phone=phone)
         is_new_worker = False
+        was_paused = not existing.get("is_active", True)
+    elif is_tombstone:
+        # Re-registration after STOP: reuse the tombstoned row (UNIQUE(phone))
+        # as a fresh pending worker so it doesn't stay stuck inactive.
+        now_iso = datetime.now(timezone.utc).isoformat()
+        reset_data = {
+            **worker_data,
+            "is_active": True,
+            "photo_url": None,
+            "voice_intro_url": None,
+            "verification_status": "none",
+            "verification_id_url": None,
+            "is_verified": False,
+            "verified_at": None,
+            "skill_tags": [],
+            "service_radius": "nearby",
+            "rating_sum": 0,
+            "rating_count": 0,
+            "last_pinged_at": None,
+            "embedding": None,
+            "approval_status": "pending",
+            "approved_at": None,
+            "created_at": now_iso,
+            "gender": worker_data.get("gender"),
+        }
+        ok = await update_worker(phone, reset_data)
+        if not ok:
+            log_error(logger, "Failed to reinstate deleted worker", phone=phone)
+            await send_message(phone, get_message(GENERIC_ERROR, lang))
+            return
+        log_info(logger, "Worker profile reinstated (pending approval)", phone=phone)
+        is_new_worker = True
     else:
         worker_data["is_active"] = True
         worker_data["photo_url"] = None
@@ -696,7 +737,7 @@ async def _save_worker_profile(phone: str, temp_data: dict) -> None:
 
     # Ask for optional photo / voice intro next — but not on updates where
     # both are already on file (legacy or repeat updaters skip straight past).
-    has_all_media = bool(existing and existing.get("photo_url")
+    has_all_media = bool(existing and not is_tombstone and existing.get("photo_url")
                          and existing.get("voice_intro_url"))
     next_state = "WORKER_COMPLETE" if has_all_media else "WORKER_MEDIA"
     await update_conversation_state(phone, next_state, temp_data)
@@ -709,6 +750,14 @@ async def _save_worker_profile(phone: str, temp_data: dict) -> None:
     if is_new_worker:
         # Tell them their profile is under review before it goes live.
         msg += get_message(WORKER_PENDING_REVIEW, lang)
+    elif was_paused:
+        msg += "\n\n" + get_message({
+            "hindi": "ध्यान दें: आपकी लिस्टिंग अभी रुकी हुई है। दोबारा चालू करने के लिए *RESUME* भेजें।",
+            "english": "Note: Your listing is still paused. Send *RESUME* when you're ready to receive calls.",
+            "hinglish": "Dhyan dein: Aapki listing abhi ruki hui hai. Dobara chalu karne ke liye *RESUME* bhejein.",
+            "punjabi": "Dhyan deo: Tuhadi listing haje ruki hoi hai. Dobara chalu karan layi *RESUME* bhejo.",
+            "marathi": "टीप: तुमची listing अजून थांबलेली आहे. पुन्हा सुरू करण्यासाठी *RESUME* पाठवा.",
+        }, lang)
 
     try:
         nudge = get_completeness_nudge(worker_data, language=lang)
@@ -805,7 +854,9 @@ async def notify_waiting_employers(worker_phone: str, skills: list[str],
             # One message per employer even if they saved multiple requests —
             # but mark every one of their matching rows as fulfilled.
             if employer_phone in notified_employers:
-                await mark_search_followup(s["id"], "notified")
+                if not await mark_search_followup(s["id"], "notified"):
+                    log_warning(logger, "Failed to mark duplicate notify search notified",
+                                search_id=s.get("id"))
                 continue
             area = s.get("area") or s.get("city") or city
             employer_lang = await get_user_language(employer_phone)
@@ -816,7 +867,9 @@ async def notify_waiting_employers(worker_phone: str, skills: list[str],
             ok = await send_message(employer_phone, msg)
             if ok:
                 notified_employers.add(employer_phone)
-                await mark_search_followup(s["id"], "notified")
+                if not await mark_search_followup(s["id"], "notified"):
+                    log_warning(logger, "Failed to mark notify search notified",
+                                search_id=s.get("id"))
                 track(employer_phone, "employer_notify_fulfilled", {
                     "skill": row_skill, "city": city,
                 })
@@ -1083,7 +1136,11 @@ async def handle_worker_add_skill(phone: str, text: str, temp_data: dict) -> Non
         return
 
     skills.append(new_skill)
-    await update_worker(phone, {"skills": skills})
+    ok = await update_worker(phone, {"skills": skills})
+    if not ok:
+        log_error(logger, "Failed to save added skill", phone=phone, skill=new_skill)
+        await send_message(phone, get_message(GENERIC_ERROR, lang))
+        return
     track(phone, "worker_skill_added", {"skill": new_skill})
 
     display = "\n".join(f"• {get_canonical_display_name(s)}" for s in skills)
@@ -1133,7 +1190,8 @@ async def start_worker_report(phone: str, temp_data: dict) -> None:
     else:
         msg = get_message(REPORT_NO_LEADS, lang)
 
-    await update_conversation_state(phone, "WORKER_REPORT_PICK", temp_data)
+    temp_data.setdefault("language", lang)
+    await upsert_conversation(phone, "WORKER_REPORT_PICK", temp_data, user_type="worker")
     await send_message(phone, msg)
     track(phone, "worker_report_started")
 
@@ -1144,7 +1202,7 @@ async def handle_worker_report_pick(phone: str, text: str, temp_data: dict) -> N
     cleaned = clean_text(text)
     options = temp_data.get("_report_options") or []
 
-    if not cleaned or is_negative(cleaned):
+    if not cleaned:
         temp_data.pop("_report_options", None)
         await update_conversation_state(phone, "WORKER_COMPLETE", temp_data)
         await send_message(phone, get_message(REPORT_CANCELLED, lang))
@@ -1153,11 +1211,16 @@ async def handle_worker_report_pick(phone: str, text: str, temp_data: dict) -> N
     target_phone = None
     target_skill = None
 
-    # Option number from the list
+    # Check numbered list pick BEFORE is_negative() because "2" is in is_negative().
     if cleaned.isdigit() and options and 1 <= int(cleaned) <= len(options):
         picked = options[int(cleaned) - 1]
         target_phone = picked.get("phone")
         target_skill = picked.get("skill")
+    elif is_negative(cleaned):
+        temp_data.pop("_report_options", None)
+        await update_conversation_state(phone, "WORKER_COMPLETE", temp_data)
+        await send_message(phone, get_message(REPORT_CANCELLED, lang))
+        return
     else:
         # A pasted phone number (from their call log)
         candidate = normalise_phone(cleaned)
@@ -1208,12 +1271,17 @@ async def handle_worker_report_reason(phone: str, text: str, temp_data: dict) ->
     if cleaned and cleaned.lower() != "skip" and not is_negative(cleaned):
         reason = cleaned[:500]
 
-    await create_employer_report(
+    ok = await create_employer_report(
         worker_phone=phone,
         employer_phone=target["phone"],
         skill=target.get("skill"),
         reason=reason,
     )
+    if not ok:
+        log_error(logger, "Failed to persist employer report",
+                  worker=phone, employer=target["phone"])
+        await send_message(phone, get_message(GENERIC_ERROR, lang))
+        return
     track(phone, analytics.WORKER_REPORT_SUBMITTED, {
         "reported_phone": target["phone"], "has_reason": bool(reason),
     })
@@ -1243,7 +1311,8 @@ async def start_worker_verification(phone: str, temp_data: dict) -> None:
         await send_message(phone, get_message(VERIFY_ALREADY_PENDING, lang))
         return
 
-    await update_conversation_state(phone, "WORKER_VERIFY_ID", temp_data)
+    temp_data.setdefault("language", lang)
+    await upsert_conversation(phone, "WORKER_VERIFY_ID", temp_data, user_type="worker")
     await send_message(phone, get_message(VERIFY_ASK_ID, lang))
     track(phone, "worker_verification_started")
 
@@ -1254,6 +1323,11 @@ async def handle_worker_verify_id(phone: str, text: str, temp_data: dict,
     """WORKER_VERIFY_ID: waiting for an ID photo."""
     lang = _get_lang(temp_data)
     cleaned = clean_text(text)
+
+    if msg_type == "image" and not media_bytes:
+        log_error(logger, "Verification ID download failed / empty bytes", phone=phone)
+        await send_message(phone, get_message(GENERIC_ERROR, lang))
+        return
 
     if msg_type == "image" and media_bytes:
         detected = _detect_media_format(media_bytes, "image")
@@ -1267,7 +1341,12 @@ async def handle_worker_verify_id(phone: str, text: str, temp_data: dict,
         path = f"{phone}/{int(time.time())}_{uuid.uuid4().hex[:8]}{ext}"
         stored = await asyncio.to_thread(upload_verification_id, path, media_bytes, content_type)
         if stored:
-            await set_verification_pending(phone, stored)
+            ok = await set_verification_pending(phone, stored)
+            if not ok:
+                await asyncio.to_thread(delete_media_object, stored, VERIFICATION_BUCKET)
+                log_error(logger, "Failed to mark verification pending", phone=phone)
+                await send_message(phone, get_message(GENERIC_ERROR, lang))
+                return
             await update_conversation_state(phone, "WORKER_COMPLETE", temp_data)
             await send_message(phone, get_message(VERIFY_RECEIVED, lang))
             track(phone, "worker_verification_submitted")

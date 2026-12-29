@@ -330,8 +330,8 @@ UPDATE_STARTED = {
 WORKER_ADD_SKILL_ASK = {
     "hindi": (
         "आप और कौनसा काम करते हो? बताओ:\n"
-        "जैसे: \"cooking bhi karta hoon\" या \"AC repair\"\n\n"
-        "Cancel करना है? *NAHI* भेजो।"
+        "जैसे: \"खाना भी बनाता हूँ\" या \"AC रिपेयर\"\n\n"
+        "रद्द करना है? *NAHI* भेजो।"
     ),
     "english": (
         "What other work do you do? Tell me:\n"
@@ -615,9 +615,9 @@ EMPLOYER_NOTIFY_REGISTERED = {
 EMPLOYER_SEARCH_AGAIN_PROMPT = {
     "hindi": (
         "और कुछ चाहिए?\n\n"
-        "*NEW* भेजो नई search के लिए\n"
-        "*MENU* भेजो main menu के लिए\n"
-        "या सीधे नया skill बता दो — जैसे \"electrician chahiye\""
+        "नई खोज के लिए *NEW* भेजें\n"
+        "मुख्य मेनू के लिए *MENU* भेजें\n"
+        "या सीधे नया काम बता दें — जैसे \"इलेक्ट्रीशियन चाहिए\""
     ),
     "english": (
         "Need anything else?\n\n"
@@ -717,11 +717,11 @@ WORKER_LEAD_DIGEST_MULTI = {
 
 EMPLOYER_FOLLOWUP_ASK = {
     "hindi": (
-        "नमस्ते! कल आपने {skill} के लिए search ki thi.\n\n"
-        "क्या आपको अच्छा worker मिल गया?\n\n"
+        "नमस्ते! कल आपने {skill} की खोज की थी।\n\n"
+        "क्या आपको अच्छा वर्कर मिल गया?\n\n"
         "*HA* — हाँ, मिल गया\n"
-        "*NAHI* — नहीं, फिर से try करना है\n\n"
-        "(आपका feedback हमें help करता है)"
+        "*NAHI* — नहीं, फिर से कोशिश करनी है\n\n"
+        "(आपकी राय से हमें सुधार करने में मदद मिलती है)"
     ),
     "english": (
         "Hi! Yesterday you searched for a {skill}.\n\n"
@@ -756,8 +756,8 @@ EMPLOYER_FOLLOWUP_ASK = {
 EMPLOYER_FOLLOWUP_POSITIVE_REPLY = {
     "hindi": (
         "बहुत बढ़िया! यह सुनकर खुशी हुई।\n\n"
-        "जब भी आपको कोई और worker चाहिए, हमें *HI* भेज दें।\n\n"
-        "Thank you! 🙏"
+        "जब भी आपको कोई और वर्कर चाहिए, हमें *HI* भेज दें।\n\n"
+        "धन्यवाद! 🙏"
     ),
     "english": (
         "Wonderful! Glad to hear that.\n\n"
@@ -783,10 +783,10 @@ EMPLOYER_FOLLOWUP_POSITIVE_REPLY = {
 
 EMPLOYER_FOLLOWUP_RETRY_REPLY = {
     "hindi": (
-        "माफ कीजिए, अच्छा match नहीं मिला।\n\n"
-        "हम आपको एक *free re-search* दे रहे हैं। "
-        "नया area या skill try करना है?\n\n"
-        "बस बता दो क्या चाहिए — जैसे \"plumber in Sector 22\""
+        "माफ़ कीजिए, अच्छा वर्कर नहीं मिला।\n\n"
+        "हम आपको एक *मुफ़्त दोबारा खोज* दे रहे हैं। "
+        "नया इलाका या काम आज़माना है?\n\n"
+        "बस बता दो क्या चाहिए — जैसे \"Sector 22 में प्लंबर\""
     ),
     "english": (
         "Sorry the match wasn't good.\n\n"

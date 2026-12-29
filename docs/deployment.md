@@ -87,7 +87,10 @@ Every variable used by `main.py::Settings`. See `.env.example` for the canonical
 | `SUPABASE_URL` | Project URL | `https://abc.supabase.co` |
 | `SUPABASE_SERVICE_KEY` | Service role key (keep secret) | `eyJ...` |
 | `GROQ_API_KEY` | Groq LLM + Whisper | `gsk_...` |
-| `ANTHROPIC_API_KEY` | Claude fallback | `sk-ant-...` |
+| `GROQ_MODEL` | Groq chat model (optional, default `openai/gpt-oss-120b`) | `openai/gpt-oss-120b` |
+| `GROQ_WHISPER_MODEL` | Groq Whisper model (optional, default `whisper-large-v3`) | `whisper-large-v3` |
+| `GROQ_REASONING_EFFORT` | Reasoning effort for `gpt-oss` models (`low` \| `medium` \| `high`) | `medium` |
+| `ANTHROPIC_API_KEY` | Optional Claude fallback (leave blank to disable) | `sk-ant-...` |
 | `ADMIN_USERNAME` | Basic-auth user | `ops` |
 | `ADMIN_PASSWORD` | Basic-auth pass (strong random) | `<32 chars>` |
 
@@ -99,6 +102,7 @@ Every variable used by `main.py::Settings`. See `.env.example` for the canonical
 | `EVOLUTION_API_URL` | Evolution base URL |
 | `EVOLUTION_API_KEY` | API key |
 | `EVOLUTION_INSTANCE` | Instance name (e.g. `naukrisaathi`) |
+| `EVOLUTION_WEBHOOK_SECRET` | Optional shared secret checked on `POST /webhook` via `X-Webhook-Secret` header or `?token=` |
 
 ### WhatsApp — Meta mode (Phase 2)
 
@@ -108,6 +112,7 @@ Every variable used by `main.py::Settings`. See `.env.example` for the canonical
 | `META_ACCESS_TOKEN` | Long-lived business token |
 | `META_PHONE_NUMBER_ID` | From Meta Business Manager |
 | `META_VERIFY_TOKEN` | Secret used in the webhook verification handshake |
+| `META_APP_SECRET` | Optional app secret checked on Meta `POST /webhook` via `X-Hub-Signature-256` |
 
 ### Razorpay
 
@@ -123,7 +128,6 @@ Every variable used by `main.py::Settings`. See `.env.example` for the canonical
 | Variable | Default | Meaning |
 |---|---|---|
 | `SEARCH_PRICE_PAISE` | `2000` | ₹20 per search (2000 paise) |
-| `LANGUAGE_FILTER_PRICE_PAISE` | `5000` | ₹50 if employer insists on language filter (reserved) |
 | `MAX_RESULTS_PER_SEARCH` | `5` | Workers delivered per search |
 | `SIMILARITY_THRESHOLD` | `0.65` | pgvector cosine cutoff |
 | `EMBEDDING_LOAD_MODE` | `startup` (prod) / `lazy` (dev) | When MiniLM loads |
@@ -186,7 +190,7 @@ sequenceDiagram
     M->>G: init_groq(api_key)
     M->>C: init_claude(api_key)
     M->>M: init_admin(user, pass)
-    M->>M: init_geo(cache_dir)
+    M->>M: init_geo()
     alt EMBEDDING_LOAD_MODE=startup
         M->>EMB: load_model() → download MiniLM on first run
     end

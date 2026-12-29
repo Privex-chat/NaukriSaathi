@@ -45,7 +45,7 @@ from bot.employer_flow import (
 from integrations.supabase_client import (
     get_conversation_if_fresh, upsert_conversation, update_conversation_state,
     get_worker_by_phone, get_workers_by_phones, set_worker_active, soft_delete_worker,
-    get_recent_employer_searches, get_search, clear_worker_ping,
+    get_recent_employer_searches, get_search, clear_worker_ping, get_user_language,
 )
 from integrations.whatsapp import send_message
 from matching.engine import format_results_message
@@ -144,7 +144,7 @@ async def _handle_returning_worker(phone: str, worker: dict, convo: dict | None,
 
     if is_active:
         status_map = {
-            "hindi": "Chalu ✅", "english": "Active ✅",
+            "hindi": "चालू ✅", "english": "Active ✅",
             "hinglish": "Chalu ✅", "punjabi": "Chalu ✅", "marathi": "सुरू ✅",
         }
         status = status_map.get(lang, "Chalu ✅")
@@ -157,7 +157,7 @@ async def _handle_returning_worker(phone: str, worker: dict, convo: dict | None,
         }, lang)
     else:
         status_map = {
-            "hindi": "Ruka hua", "english": "Paused",
+            "hindi": "रुका हुआ", "english": "Paused",
             "hinglish": "Ruka hua", "punjabi": "Ruki hoi", "marathi": "थांबवलेली",
         }
         status = status_map.get(lang, "Ruka hua")
@@ -281,6 +281,7 @@ async def route_message(phone: str, text: str, msg_type: str = "text",
         or lower in STOP_COMMANDS
         or lower in VERIFY_COMMANDS
     )
+    _existing_worker: dict | None = None
     is_worker_role = user_type == "worker" or bool(temp_data.get("_is_worker"))
     _allow_worker_cmds = (
         is_worker_role and state not in ("IDLE", "LANGUAGE_SELECTED", "INTENT_SELECTED")
@@ -290,11 +291,16 @@ async def route_message(phone: str, text: str, msg_type: str = "text",
         _existing_worker = await get_worker_by_phone(phone)
         if _existing_worker and _existing_worker.get("name") != "[DELETED]":
             _allow_worker_cmds = True
+            if "language" not in temp_data:
+                lang = await get_user_language(phone)
+                temp_data["language"] = lang
     if _allow_worker_cmds:
         if lower in PAUSE_COMMANDS:
-            worker = await get_worker_by_phone(phone)
+            worker = _existing_worker if _existing_worker is not None else await get_worker_by_phone(phone)
             if worker and worker.get("name") != "[DELETED]":
-                await set_worker_active(phone, False)
+                if not await set_worker_active(phone, False):
+                    await send_message(phone, get_message(GENERIC_ERROR, lang))
+                    return
                 await clear_worker_ping(phone)
                 await send_message(phone, get_message(PAUSE_CONFIRMED, lang))
                 track(phone, analytics.WORKER_PROFILE_PAUSED)
@@ -303,9 +309,11 @@ async def route_message(phone: str, text: str, msg_type: str = "text",
             return
 
         if lower in RESUME_COMMANDS:
-            worker = await get_worker_by_phone(phone)
+            worker = _existing_worker if _existing_worker is not None else await get_worker_by_phone(phone)
             if worker and worker.get("name") != "[DELETED]":
-                await set_worker_active(phone, True)
+                if not await set_worker_active(phone, True):
+                    await send_message(phone, get_message(GENERIC_ERROR, lang))
+                    return
                 await clear_worker_ping(phone)
                 await send_message(phone, get_message(RESUME_CONFIRMED, lang))
                 track(phone, analytics.WORKER_PROFILE_RESUMED)
@@ -319,9 +327,10 @@ async def route_message(phone: str, text: str, msg_type: str = "text",
             return
 
         if lower in PHOTO_COMMANDS:
-            worker = await get_worker_by_phone(phone)
+            worker = _existing_worker if _existing_worker is not None else await get_worker_by_phone(phone)
             if worker and worker.get("name") != "[DELETED]":
-                await update_conversation_state(phone, "WORKER_MEDIA", temp_data)
+                temp_data.setdefault("language", lang)
+                await upsert_conversation(phone, "WORKER_MEDIA", temp_data, user_type="worker")
                 await send_message(phone, get_message(WORKER_MEDIA_ASK, lang))
             else:
                 await send_message(phone, get_message(NOT_REGISTERED, lang))
@@ -332,10 +341,12 @@ async def route_message(phone: str, text: str, msg_type: str = "text",
             return
 
         if lower in STOP_COMMANDS:
+            worker = _existing_worker if _existing_worker is not None else await get_worker_by_phone(phone)
+            if worker and worker.get("name") != "[DELETED]":
+                if not await soft_delete_worker(phone):
+                    await send_message(phone, get_message(GENERIC_ERROR, lang))
+                    return
             await discard_staged_async(temp_data)
-            worker = await get_worker_by_phone(phone)
-            if worker:
-                await soft_delete_worker(phone)
             await upsert_conversation(phone, "IDLE", {}, user_type=None)
             await send_message(phone, get_message(STOP_CONFIRMED, lang))
             track(phone, analytics.WORKER_PROFILE_DELETED)
@@ -370,9 +381,11 @@ async def route_message(phone: str, text: str, msg_type: str = "text",
             return
         elif lower == "2":
             worker = await get_worker_by_phone(phone)
-            if worker:
+            if worker and worker.get("name") != "[DELETED]":
                 new_active = not worker.get("is_active", True)
-                await set_worker_active(phone, new_active)
+                if not await set_worker_active(phone, new_active):
+                    await send_message(phone, get_message(GENERIC_ERROR, lang))
+                    return
                 await clear_worker_ping(phone)
                 if new_active:
                     await send_message(phone, get_message(RESUME_CONFIRMED, lang))
@@ -388,10 +401,12 @@ async def route_message(phone: str, text: str, msg_type: str = "text",
             await send_message(phone, get_message(EMPLOYER_ASK_QUERY, lang))
             return
         elif lower == "4":
-            await discard_staged_async(temp_data)
             worker = await get_worker_by_phone(phone)
-            if worker:
-                await soft_delete_worker(phone)
+            if worker and worker.get("name") != "[DELETED]":
+                if not await soft_delete_worker(phone):
+                    await send_message(phone, get_message(GENERIC_ERROR, lang))
+                    return
+            await discard_staged_async(temp_data)
             await upsert_conversation(phone, "IDLE", {}, user_type=None)
             await send_message(phone, get_message(STOP_CONFIRMED, lang))
             track(phone, analytics.WORKER_PROFILE_DELETED)
@@ -552,10 +567,11 @@ async def route_message(phone: str, text: str, msg_type: str = "text",
         else:
             track(phone, analytics.RETURNING_WORKER_KEPT_PROFILE)
             worker = await get_worker_by_phone(phone)
-            if worker:
+            if worker and worker.get("name") != "[DELETED]":
                 await _handle_returning_worker(phone, worker, convo, temp_data)
             else:
-                await upsert_conversation(phone, "WORKER_COMPLETE", temp_data, user_type="worker")
+                await upsert_conversation(phone, "LANGUAGE_SELECTED", {}, user_type=None)
+                await send_message(phone, WELCOME_LANGUAGE_SELECT)
         return
 
     # ══════════════════════════════════════════════════════════

@@ -194,15 +194,15 @@ def _record_lid(phone_or_raw: str, lid: str) -> None:
         _track_bg_task(_persist_lid(phone, lid))
 
 
-async def _delete_lid(phone: str) -> None:
+async def _delete_lid(phone: str, lid: str) -> None:
     from integrations.supabase_client import delete_whatsapp_lid
-    await delete_whatsapp_lid(phone)
+    await delete_whatsapp_lid(phone, lid=lid)
 
 
 def _evict_lid(phone: str, lid: str) -> None:
     if _lid_cache.get(phone) == lid:
         _lid_cache.pop(phone, None)
-    _track_bg_task(_delete_lid(phone))
+    _track_bg_task(_delete_lid(phone, lid))
 
 
 def _strip_jid_user(jid: str) -> str:
@@ -369,6 +369,8 @@ async def send_typing(phone: str, duration_ms: int = 12000,
             _evict_lid(phone, target_jid)
             response = await _post_presence(f"{phone}@s.whatsapp.net")
         response.raise_for_status()
+        log_debug(logger, "Evolution send_typing succeeded",
+                  phone=phone, target=target_jid, duration_ms=duration_ms)
         return True
     except asyncio.CancelledError:
         raise

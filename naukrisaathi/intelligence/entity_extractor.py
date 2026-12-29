@@ -164,10 +164,13 @@ async def extract_entities(message: str) -> dict:
     extracted = None
 
     try:
-        extracted = await groq_client.extract_json(
+        parsed = await groq_client.extract_json(
             system_prompt=EXTRACTION_SYSTEM_PROMPT,
             user_message=user_prompt,
         )
+        if not isinstance(parsed, dict):
+            raise ValueError(f"Expected JSON object from Groq, got {type(parsed).__name__}")
+        extracted = parsed
         log_info(logger, "Entity extraction via Groq",
                  confidence=extracted.get("confidence"),
                  skill=extracted.get("canonical_skill"),
@@ -188,6 +191,8 @@ async def extract_entities(message: str) -> dict:
                 system_prompt=EXTRACTION_SYSTEM_PROMPT,
                 user_message=user_prompt,
             )
+            if not isinstance(claude_result, dict):
+                raise ValueError(f"Expected JSON object from Claude, got {type(claude_result).__name__}")
             log_info(logger, "Entity extraction via Claude (fallback)",
                      confidence=claude_result.get("confidence"),
                      skill=claude_result.get("canonical_skill"),
@@ -245,10 +250,13 @@ async def extract_employer_query(message: str) -> dict:
     extracted = None
 
     try:
-        extracted = await groq_client.extract_json(
+        parsed = await groq_client.extract_json(
             system_prompt=system_prompt,
             user_message=user_prompt,
         )
+        if not isinstance(parsed, dict):
+            raise ValueError(f"Expected JSON object from Groq, got {type(parsed).__name__}")
+        extracted = parsed
         log_info(logger, "Employer query extraction via Groq",
                  skill=extracted.get("canonical_skill"),
                  city=extracted.get("city"),
@@ -269,6 +277,8 @@ async def extract_employer_query(message: str) -> dict:
                 system_prompt=system_prompt,
                 user_message=user_prompt,
             )
+            if not isinstance(claude_result, dict):
+                raise ValueError(f"Expected JSON object from Claude, got {type(claude_result).__name__}")
             log_info(logger, "Employer query extraction via Claude (fallback)",
                      skill=claude_result.get("canonical_skill"),
                      city=claude_result.get("city"),
