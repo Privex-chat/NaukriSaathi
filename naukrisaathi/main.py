@@ -541,41 +541,73 @@ async def _process_payment(payment_link_id: str, payment_id: str):
         log_error(logger, "Missing search_id or phone in payment", payment=payment)
         return
 
-    # Primary idempotency gate — results_sent is set atomically with the delivery
-    search = await get_search(search_id)
-    if search and search.get("results_sent", 0) > 0:
-        log_info(logger, "Results already sent, skipping", search_id=search_id)
-        return
+    # Serialise with inbound messages from the same employer to prevent state races.
+    async with get_phone_lock(employer_phone):
+        search = await get_search(search_id)
+        if not search:
+            log_error(logger, "Search record not found for payment",
+                      search_id=search_id, link_id=payment_link_id)
+            return
 
-    # Mark payment and search as paid (safe to repeat on retry)
-    await update_payment_status(payment_link_id, "paid")
-    await update_search(search_id, {"paid": True, "payment_id": payment_id})
+        # Primary idempotency gate (handles SQL NULL results_sent safely)
+        if (search.get("results_sent") or 0) > 0:
+            log_info(logger, "Results already sent, skipping", search_id=search_id)
+            return
 
-    convo = await get_conversation(employer_phone)
-    if convo:
-        temp_data = convo.get("temp_data")
-        if isinstance(temp_data, str):
-            try:
-                temp_data = json.loads(temp_data)
-            except (json.JSONDecodeError, TypeError):
-                temp_data = {}
-        elif not isinstance(temp_data, dict):
-            temp_data = {}
-    else:
-        temp_data = {}
+        # Mark payment and search as paid (safe to repeat on retry)
+        await update_payment_status(payment_link_id, "paid")
+        await update_search(search_id, {"paid": True, "payment_id": payment_id})
 
-    # Track payment completion
-    from utils.analytics import track
-    import utils.analytics as analytics
-    track(employer_phone, analytics.EMPLOYER_PAYMENT_COMPLETED, {
-        "search_id": search_id, "amount_paise": payment.get("amount_paise", 2000)
-    })
+        convo = await get_conversation(employer_phone)
+        convo_state = (convo or {}).get("state", "IDLE")
+        if convo:
+            convo_temp = convo.get("temp_data")
+            if isinstance(convo_temp, str):
+                try:
+                    convo_temp = json.loads(convo_temp)
+                except (json.JSONDecodeError, TypeError):
+                    convo_temp = {}
+            elif not isinstance(convo_temp, dict):
+                convo_temp = {}
+        else:
+            convo_temp = {}
 
-    from bot.employer_flow import handle_employer_payment_complete
-    await handle_employer_payment_complete(
-        phone=employer_phone,
-        temp_data=temp_data,
-        max_results=settings.max_results_per_search,
-        similarity_threshold=settings.similarity_threshold,
-        geo_max_radius_km=settings.geo_max_radius_km,
-    )
+        # Always source query parameters from the paid `searches` row (not mutable
+        # conversation temp_data), while preserving language and shown worker IDs.
+        temp_data = {
+            "language": convo_temp.get("language", "hinglish"),
+            "_shown_worker_ids": convo_temp.get("_shown_worker_ids") or [],
+            "search_id": search_id,
+            "canonical_skill": search.get("canonical_skill") or "",
+            "skill_raw": search.get("skill_query") or search.get("canonical_skill") or "",
+            "area": search.get("area") or "",
+            "city": search.get("city") or "",
+            "preferred_language": search.get("preferred_language"),
+            "preferred_gender": search.get("preferred_gender"),
+            "verified_only": bool(search.get("verified_only")),
+            "job_type": search.get("job_type"),
+        }
+
+        # Track payment completion
+        from utils.analytics import track
+        import utils.analytics as analytics
+        track(employer_phone, analytics.EMPLOYER_PAYMENT_COMPLETED, {
+            "search_id": search_id, "amount_paise": payment.get("amount_paise", 2000)
+        })
+
+        convo_search_id = convo_temp.get("search_id")
+        update_state = (
+            convo_search_id in (None, "", search_id)
+            or convo_state in ("IDLE", "EMPLOYER_AWAITING_PAYMENT", "EMPLOYER_COMPLETE")
+        )
+
+        from bot.employer_flow import handle_employer_payment_complete
+        await handle_employer_payment_complete(
+            phone=employer_phone,
+            temp_data=temp_data,
+            max_results=settings.max_results_per_search,
+            similarity_threshold=settings.similarity_threshold,
+            geo_max_radius_km=settings.geo_max_radius_km,
+            update_convo_state=update_state,
+            convo_temp_data=convo_temp if not update_state else None,
+        )

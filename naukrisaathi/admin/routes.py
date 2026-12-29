@@ -107,7 +107,7 @@ async def _get_daily_stats(days: int = 30) -> list[dict]:
         ).gte("created_at", cutoff).execute()
 
         searches_result = get_client().table("searches").select(
-            "created_at, paid, waived"
+            "created_at, paid, waived, amount_paise"
         ).gte("created_at", cutoff).execute()
 
         events_result = get_client().table("events").select(
@@ -133,7 +133,7 @@ async def _get_daily_stats(days: int = 30) -> list[dict]:
                 daily[dt]["searches"] += 1
                 if s.get("paid"):
                     daily[dt]["paid"] += 1
-                    daily[dt]["revenue"] += s.get("amount_paise", 2000)
+                    daily[dt]["revenue"] += int(s.get("amount_paise") or 0)
 
         for e in (events_result.data or []):
             dt = e.get("created_at", "")[:10]

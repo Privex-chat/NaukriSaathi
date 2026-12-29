@@ -9,14 +9,24 @@ This module loads it dynamically with a fallback embedded demo taxonomy.
 
 import json
 import os
-import re
+import unicodedata
 from pathlib import Path
 
-# ── Taxonomy path ──────────────────────────────────────────────────────
-_taxonomy_path = os.environ.get(
-    "TAXONOMY_PATH",
-    str(Path(__file__).resolve().parent.parent.parent / "data" / "skill_taxonomy.json"),
-)
+from utils.logger import get_logger, log_warning
+
+logger = get_logger("intelligence.skills_taxonomy")
+
+# ── Taxonomy path candidates ───────────────────────────────────────────
+_MODULE_DIR = Path(__file__).resolve().parent
+_TAXONOMY_CANDIDATES = [
+    *(
+        [Path(os.environ["TAXONOMY_PATH"])]
+        if os.environ.get("TAXONOMY_PATH")
+        else []
+    ),
+    _MODULE_DIR.parent / "data" / "skill_taxonomy.json",          # naukrisaathi/data (Docker /app/data)
+    _MODULE_DIR.parent.parent / "data" / "skill_taxonomy.json",   # repo-root data/ (PM2 host)
+]
 
 _EMBEDDED_DEMO: dict = {
     "plumber": {
@@ -106,14 +116,17 @@ _EMBEDDED_DEMO: dict = {
 }
 
 def _load_taxonomy() -> dict:
-    """Load taxonomy from JSON file, falling back to embedded demo."""
-    try:
-        with open(_taxonomy_path, encoding="utf-8") as f:
-            data = json.load(f)
-        if isinstance(data, dict) and len(data) >= 3:
-            return data
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
-        pass
+    """Load taxonomy from candidate JSON paths, falling back to embedded demo."""
+    for path in _TAXONOMY_CANDIDATES:
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict) and len(data) >= 3:
+                return data
+        except (FileNotFoundError, json.JSONDecodeError, OSError):
+            continue
+    log_warning(logger, "Full skill_taxonomy.json not found — using 7-skill embedded demo",
+                searched=[str(p) for p in _TAXONOMY_CANDIDATES])
     return _EMBEDDED_DEMO
 
 
@@ -131,12 +144,29 @@ def get_canonical_display_name(key: str) -> str:
     return entry["canonical"] if entry else key.replace("_", " ").title()
 
 
-_WORD_RE = re.compile(r"\w+", re.UNICODE)
+def _tokenize(text: str) -> list[str]:
+    """
+    Unicode-aware word tokenizer that preserves Indic combining marks (matras).
+    Python's regex ``\\w+`` splits Devanagari/Gurmukhi words at every vowel sign
+    (category M*), shattering terms like 'नलसाज' or 'बिजली वाला'.
+    """
+    tokens: list[str] = []
+    buf: list[str] = []
+    for ch in text.lower():
+        cat = unicodedata.category(ch)
+        if cat[0] in ("L", "M", "N"):
+            buf.append(ch)
+        elif buf:
+            tokens.append("".join(buf))
+            buf = []
+    if buf:
+        tokens.append("".join(buf))
+    return tokens
 
 
 def _norm_term(text: str) -> str:
     """Normalise a term to a space-joined lowercase token string."""
-    return " ".join(_WORD_RE.findall(text.lower()))
+    return " ".join(_tokenize(text))
 
 
 def _build_term_index() -> tuple[dict[str, str], int]:
@@ -187,7 +217,7 @@ def resolve_skill(raw_text: str) -> str | None:
     if lower in SKILL_TAXONOMY:
         return lower
 
-    tokens = _WORD_RE.findall(lower)
+    tokens = _tokenize(lower)
     if not tokens:
         return None
 

@@ -32,6 +32,7 @@ services:
       # both compose files share the same Docker network (see networks
       # section below).  Override in .env if running Evolution elsewhere.
       EVOLUTION_API_URL: http://evolution_api:8080
+      TAXONOMY_PATH: /app/data/skill_taxonomy.json
 
     volumes:
       # Persist the MiniLM model weights across container restarts so
@@ -40,6 +41,8 @@ services:
       # Optional: bind-mount a local geo cache so Nominatim results
       # survive image rebuilds.
       - ./data:/app/data
+      # Full 54-skill taxonomy lives at repo root (outside ./naukrisaathi build context).
+      - ../data/skill_taxonomy.json:/app/data/skill_taxonomy.json:ro
 
     # Memory: the sentence-transformers model (MiniLM-L12-v2) uses ~450-500 MB.
     # With Python + deps, baseline is ~600 MB. Reserve 1 GB, hard-limit at 2.5 GB
@@ -85,9 +88,11 @@ services:
     environment:
       APP_ENV: production
       EVOLUTION_API_URL: http://evolution_api:8080
+      TAXONOMY_PATH: /app/data/skill_taxonomy.json
     volumes:
       - model_cache:/app/model_cache
       - ./data:/app/data
+      - ../data/skill_taxonomy.json:/app/data/skill_taxonomy.json:ro
     command: ["python", "-m", "scripts.notify_workers"]
     profiles: ["scripts"]
     networks:
@@ -104,9 +109,11 @@ services:
     environment:
       APP_ENV: production
       EVOLUTION_API_URL: http://evolution_api:8080
+      TAXONOMY_PATH: /app/data/skill_taxonomy.json
     volumes:
       - model_cache:/app/model_cache
       - ./data:/app/data
+      - ../data/skill_taxonomy.json:/app/data/skill_taxonomy.json:ro
     command: ["python", "-m", "scripts.send_followups"]
     profiles: ["scripts"]
     networks:
@@ -122,9 +129,11 @@ services:
       - .env
     environment:
       APP_ENV: production
+      TAXONOMY_PATH: /app/data/skill_taxonomy.json
     volumes:
       - model_cache:/app/model_cache
       - ./data:/app/data
+      - ../data/skill_taxonomy.json:/app/data/skill_taxonomy.json:ro
     command: ["python", "-m", "scripts.seed_workers"]
     profiles: ["scripts"]
     networks:

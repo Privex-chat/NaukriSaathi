@@ -524,7 +524,9 @@ async def handle_employer_awaiting_payment(phone: str, text: str, temp_data: dic
 async def handle_employer_payment_complete(phone: str, temp_data: dict,
                                             max_results: int = 5,
                                             similarity_threshold: float = 0.65,
-                                            geo_max_radius_km: float = 15.0) -> None:
+                                            geo_max_radius_km: float = 15.0,
+                                            update_convo_state: bool = True,
+                                            convo_temp_data: dict | None = None) -> None:
     """Called after payment confirmation — send results."""
     lang = _get_lang(temp_data)
     canonical = temp_data.get("canonical_skill", "")
@@ -574,7 +576,15 @@ async def handle_employer_payment_complete(phone: str, temp_data: dict,
     await send_message(phone, f"{header}\n\n{results_msg}")
     await _send_worker_media(phone, workers)
 
-    await update_conversation_state(phone, "EMPLOYER_COMPLETE", temp_data)
+    if update_convo_state:
+        await update_conversation_state(phone, "EMPLOYER_COMPLETE", temp_data)
+    elif isinstance(convo_temp_data, dict):
+        # User moved on to a different flow while paying — keep their active state intact.
+        convo_temp_data["_shown_worker_ids"] = merged
+        from integrations.supabase_client import get_conversation
+        cur = await get_conversation(phone)
+        if cur:
+            await update_conversation_state(phone, cur.get("state", "IDLE"), convo_temp_data)
 
     track(phone, analytics.EMPLOYER_RESULTS_SENT, {
         "count": len(workers), "skill": canonical, "city": city

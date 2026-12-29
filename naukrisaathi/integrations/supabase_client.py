@@ -329,13 +329,39 @@ async def search_workers(canonical_skill: str, city: str, area: str | None = Non
                           embedding: list[float] | None = None,
                           limit: int = 5,
                           similarity_threshold: float = 0.65,
-                          preferred_language: str | None = None) -> list[dict]:
+                          preferred_language: str | None = None,
+                          preferred_gender: str | None = None,
+                          verified_only: bool = False,
+                          exclude_worker_ids: list | None = None) -> list[dict]:
     """
     Search for matching workers. Uses pgvector similarity if embedding provided,
     otherwise falls back to skill + city filter.
-    Supports multi-skill matching (checks both canonical_skill and skills array).
-    Optionally filters by preferred language.
+    Applies gender, verified_only, exclude_ids, and case-insensitive language
+    filters BEFORE LIMIT so matches aren't crowded out.
     """
+    exclude_ids = [str(i) for i in (exclude_worker_ids or []) if i]
+    norm_gender = preferred_gender.lower().strip() if preferred_gender else None
+    norm_lang = preferred_language.lower().strip() if preferred_language else None
+
+    def _apply_table_filters(rows: list[dict]) -> list[dict]:
+        out = rows
+        if norm_lang:
+            out = [
+                r for r in out
+                if any(
+                    isinstance(l, str) and l.lower().strip() == norm_lang
+                    for l in (r.get("languages") or [])
+                )
+            ]
+        if exclude_ids:
+            excl = set(exclude_ids)
+            out = [r for r in out if str(r.get("id")) not in excl]
+        if verified_only:
+            out = [r for r in out if r.get("verification_status") == "verified"]
+        if norm_gender:
+            out = [r for r in out if (r.get("gender") or "").lower() == norm_gender]
+        return out[:limit]
+
     try:
         if embedding:
             rpc_params = {
@@ -344,9 +370,11 @@ async def search_workers(canonical_skill: str, city: str, area: str | None = Non
                 "match_city": city,
                 "match_limit": limit,
                 "match_threshold": similarity_threshold,
+                "match_language": preferred_language or None,
+                "match_gender": norm_gender,
+                "match_verified_only": bool(verified_only),
+                "exclude_ids": exclude_ids or None,
             }
-            if preferred_language:
-                rpc_params["match_language"] = preferred_language
             result = get_client().rpc("match_workers", rpc_params).execute()
             if result.data:
                 return result.data
@@ -356,6 +384,8 @@ async def search_workers(canonical_skill: str, city: str, area: str | None = Non
         if not safe_skill:
             log_warning(logger, "Rejected unsafe skill filter key", skill=canonical_skill)
             return []
+
+        fetch_limit = max(limit * 4, 50) if norm_lang else limit
 
         query = get_client().table("workers").select("*").eq(
             "is_active", True).eq("approval_status", "approved")
@@ -368,22 +398,34 @@ async def search_workers(canonical_skill: str, city: str, area: str | None = Non
 
         if area:
             query = query.ilike("area", f"%{area}%")
+        if norm_gender:
+            query = query.ilike("gender", norm_gender)
+        if verified_only:
+            query = query.eq("verification_status", "verified")
+        if exclude_ids:
+            query = query.not_.in_("id", exclude_ids)
 
-        if preferred_language:
-            query = query.contains("languages", [preferred_language])
-
-        result = query.limit(limit).execute()
-        return result.data or []
+        result = query.limit(fetch_limit).execute()
+        return _apply_table_filters(result.data or [])
     except Exception as e:
         log_error(logger, "Worker search failed, trying fallback",
                   skill=canonical_skill, city=city, error=str(e))
         try:
-            result = get_client().table("workers").select("*").eq(
+            safe_skill = _safe_skill_key(canonical_skill)
+            if not safe_skill:
+                return []
+            fetch_limit = max(limit * 4, 50) if (norm_lang or exclude_ids) else limit
+            query = get_client().table("workers").select("*").eq(
                 "is_active", True
-            ).eq("approval_status", "approved").eq(
-                "canonical_skill", canonical_skill
-            ).ilike("city", f"%{city}%").limit(limit).execute()
-            return result.data or []
+            ).eq("approval_status", "approved").or_(
+                f"canonical_skill.eq.{safe_skill},skills.cs.{{{safe_skill}}}"
+            ).ilike("city", f"%{city}%")
+            if norm_gender:
+                query = query.ilike("gender", norm_gender)
+            if verified_only:
+                query = query.eq("verification_status", "verified")
+            result = query.limit(fetch_limit).execute()
+            return _apply_table_filters(result.data or [])
         except Exception as e2:
             log_error(logger, "Worker search fallback also failed", error=str(e2))
             return []

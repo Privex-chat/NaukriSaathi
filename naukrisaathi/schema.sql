@@ -354,7 +354,10 @@ CREATE OR REPLACE FUNCTION match_workers(
   match_city text,
   match_limit int DEFAULT 5,
   match_threshold float DEFAULT 0.65,
-  match_language text DEFAULT NULL
+  match_language text DEFAULT NULL,
+  match_gender text DEFAULT NULL,
+  match_verified_only boolean DEFAULT false,
+  exclude_ids uuid[] DEFAULT NULL
 )
 RETURNS TABLE (
   id                  uuid,
@@ -401,7 +404,22 @@ BEGIN
     AND 1 - (w.embedding <=> query_embedding) > match_threshold
     AND (
       match_language IS NULL
-      OR match_language = ANY(w.languages)
+      OR EXISTS (
+        SELECT 1 FROM unnest(w.languages) AS l
+        WHERE lower(l) = lower(match_language)
+      )
+    )
+    AND (
+      match_gender IS NULL
+      OR lower(COALESCE(w.gender, '')) = lower(match_gender)
+    )
+    AND (
+      NOT COALESCE(match_verified_only, false)
+      OR w.verification_status = 'verified'
+    )
+    AND (
+      exclude_ids IS NULL
+      OR NOT (w.id = ANY(exclude_ids))
     )
   ORDER BY w.embedding <=> query_embedding
   LIMIT match_limit;

@@ -147,16 +147,16 @@
         <thead><tr><th>Skill</th><th class="text-right">Times Searched</th><th class="text-right">Workers Available</th><th class="text-right">Gap</th><th>Status</th></tr></thead>
         <tbody>
         {% for s in top_searched %}
-        {% set worker_count = 0 %}
-        {% for sd in skill_dist %}{% if sd.skill == s.skill %}{% set worker_count = sd.active %}{% endif %}{% endfor %}
+        {% set ns = namespace(worker_count=0) %}
+        {% for sd in skill_dist %}{% if sd.skill == s.skill %}{% set ns.worker_count = sd.active %}{% endif %}{% endfor %}
         <tr>
             <td>{{ s.skill | replace("_", " ") | title }}</td>
             <td class="text-right">{{ s.searches }}</td>
-            <td class="text-right">{{ worker_count }}</td>
-            <td class="text-right">{{ worker_count - s.searches }}</td>
+            <td class="text-right">{{ ns.worker_count }}</td>
+            <td class="text-right">{{ ns.worker_count - s.searches }}</td>
             <td>
-                {% if worker_count == 0 %}<span class="badge badge-red">No Supply</span>
-                {% elif worker_count < s.searches %}<span class="badge badge-yellow">Low Supply</span>
+                {% if ns.worker_count == 0 %}<span class="badge badge-red">No Supply</span>
+                {% elif ns.worker_count < s.searches %}<span class="badge badge-yellow">Low Supply</span>
                 {% else %}<span class="badge badge-green">OK</span>{% endif %}
             </td>
         </tr>

@@ -166,6 +166,9 @@ async def find_workers(skill_query: str, area: str | None = None,
         limit=over_fetch,
         similarity_threshold=similarity_threshold,
         preferred_language=preferred_language,
+        preferred_gender=preferred_gender,
+        verified_only=verified_only,
+        exclude_worker_ids=list(exclude_set),
     )
 
     # Apply exclusion filter early — no point geo-filtering workers we'll drop.
@@ -201,6 +204,9 @@ async def find_workers(skill_query: str, area: str | None = None,
             limit=over_fetch,
             similarity_threshold=similarity_threshold * 0.85,
             preferred_language=preferred_language,
+            preferred_gender=preferred_gender,
+            verified_only=verified_only,
+            exclude_worker_ids=list(exclude_set),
         )
         if exclude_set:
             relaxed = [r for r in relaxed if r.get("id") not in exclude_set]
@@ -231,6 +237,9 @@ async def find_workers(skill_query: str, area: str | None = None,
             limit=over_fetch,
             similarity_threshold=0.4,
             preferred_language=None,
+            preferred_gender=preferred_gender,
+            verified_only=verified_only,
+            exclude_worker_ids=list(exclude_set),
         )
         if exclude_set:
             broader = [r for r in broader if r.get("id") not in exclude_set]
