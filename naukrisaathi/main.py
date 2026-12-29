@@ -16,6 +16,7 @@ from utils.logger import get_logger, log_info, log_warning, log_error
 from utils.phone import normalise_phone
 from utils.request_guard import (
     is_duplicate_message, get_phone_lock, is_rate_limited, consume_llm_budget,
+    set_current_llm_phone, reset_current_llm_phone, LLMBudgetExceededError,
 )
 
 
@@ -329,16 +330,10 @@ async def _handle_parsed_message(parsed: dict) -> None:
              text_preview=text[:80] if text else "",
              platform=parsed.get("platform"))
 
-    # ── LLM BUDGET: cap per-phone daily LLM/transcription spend ──
-    # Text turns hit the entity extractor; block over-budget phones
-    # before any LLM call. Voice-note budget is enforced in the
-    # transcription branch below; raw media uploads in the media
-    # states cost no LLM and are exempt.
+    # Actual LLM budget consumption happens right before Groq/Claude/Whisper calls
+    # so free commands ("hi", "1", "HA", "PAUSE", "STOP", "HELP") keep working even
+    # if a user exhausts their daily LLM cap.
     if msg_type == "text" and text:
-        if not consume_llm_budget(phone):
-            await _send_budget_notice(phone)
-            return
-
         # Non-blocking native "typing…" indicator (never stalls /webhook).
         from integrations.whatsapp import send_typing_bg
         send_typing_bg(phone, 12000, live_lid=live_lid)
@@ -416,20 +411,26 @@ async def _handle_parsed_message(parsed: dict) -> None:
 
     # ── PER-PHONE LOCK: Prevent concurrent state machine corruption ──
     async with get_phone_lock(phone):
-        from bot.router import route_message
-        await route_message(
-            phone=phone,
-            text=text,
-            msg_type=msg_type,
-            media_bytes=media_bytes,
-            search_price_paise=settings.search_price_paise,
-            language_filter_price_paise=settings.language_filter_price_paise,
-            max_results=settings.max_results_per_search,
-            app_base_url=settings.app_base_url,
-            similarity_threshold=settings.similarity_threshold,
-            payment_enabled=settings.payment_enabled,
-            geo_max_radius_km=settings.geo_max_radius_km,
-        )
+        token = set_current_llm_phone(phone)
+        try:
+            from bot.router import route_message
+            await route_message(
+                phone=phone,
+                text=text,
+                msg_type=msg_type,
+                media_bytes=media_bytes,
+                search_price_paise=settings.search_price_paise,
+                language_filter_price_paise=settings.language_filter_price_paise,
+                max_results=settings.max_results_per_search,
+                app_base_url=settings.app_base_url,
+                similarity_threshold=settings.similarity_threshold,
+                payment_enabled=settings.payment_enabled,
+                geo_max_radius_km=settings.geo_max_radius_km,
+            )
+        except LLMBudgetExceededError:
+            await _send_budget_notice(phone)
+        finally:
+            reset_current_llm_phone(token)
 
 
 @app.get("/payment-callback")

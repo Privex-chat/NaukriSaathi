@@ -44,7 +44,7 @@ from integrations.supabase_client import (
     get_reported_employers, prune_old_messages,
 )
 from integrations.whatsapp import init_whatsapp, send_message
-from integrations.evolution_client import init_evolution
+from integrations.evolution_client import init_evolution, close_evolution
 from integrations.meta_client import init_meta
 
 logger = get_logger("scripts.admin_digest")
@@ -183,6 +183,14 @@ async def run() -> None:
 
     # ── Retention: prune message log older than 90 days ───────
     await prune_old_messages(days=90)
+
+    # Drain fire-and-forget log_message_bg tasks and close pooled HTTP client.
+    current = asyncio.current_task()
+    pending = [t for t in asyncio.all_tasks() if t is not current and not t.done()]
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
+    if whatsapp_mode == "evolution":
+        await close_evolution()
 
 
 if __name__ == "__main__":

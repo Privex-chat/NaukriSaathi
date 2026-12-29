@@ -44,7 +44,7 @@ from bot.employer_flow import (
 from integrations.supabase_client import (
     get_conversation_if_fresh, upsert_conversation, update_conversation_state,
     get_worker_by_phone, set_worker_active, soft_delete_worker,
-    get_recent_employer_searches,
+    get_recent_employer_searches, get_search, clear_worker_ping,
 )
 from integrations.whatsapp import send_message
 from matching.engine import format_results_message
@@ -197,7 +197,7 @@ async def _handle_returning_employer(phone: str, convo: dict | None,
 
     temp_data["_last_search_id"] = searches[0].get("id")
     temp_data["_last_search_replayable"] = _is_search_replayable(searches[0])
-    temp_data["_last_search_results_data"] = searches[0].get("results_data")
+    temp_data.pop("_last_search_results_data", None)
 
     track(phone, analytics.RETURNING_USER, {"user_type": "employer", "has_history": True})
     await upsert_conversation(phone, "RETURNING_EMPLOYER_MENU", temp_data, user_type="employer")
@@ -270,14 +270,16 @@ async def route_message(phone: str, text: str, msg_type: str = "text",
         await send_message(phone, WELCOME_LANGUAGE_SELECT)
         return
 
-    # ── Special commands (registered workers) ──
-    if user_type == "worker" and state not in (
+    # ── Special commands (registered workers, even after switching to employer mode) ──
+    is_worker_role = user_type == "worker" or bool(temp_data.get("_is_worker"))
+    if is_worker_role and state not in (
         "IDLE", "LANGUAGE_SELECTED", "INTENT_SELECTED"
     ):
         if lower in PAUSE_COMMANDS:
             worker = await get_worker_by_phone(phone)
-            if worker:
+            if worker and worker.get("name") != "[DELETED]":
                 await set_worker_active(phone, False)
+                await clear_worker_ping(phone)
                 await send_message(phone, get_message(PAUSE_CONFIRMED, lang))
                 track(phone, analytics.WORKER_PROFILE_PAUSED)
             else:
@@ -286,8 +288,9 @@ async def route_message(phone: str, text: str, msg_type: str = "text",
 
         if lower in RESUME_COMMANDS:
             worker = await get_worker_by_phone(phone)
-            if worker:
+            if worker and worker.get("name") != "[DELETED]":
                 await set_worker_active(phone, True)
+                await clear_worker_ping(phone)
                 await send_message(phone, get_message(RESUME_CONFIRMED, lang))
                 track(phone, analytics.WORKER_PROFILE_RESUMED)
             else:
@@ -352,6 +355,7 @@ async def route_message(phone: str, text: str, msg_type: str = "text",
             if worker:
                 new_active = not worker.get("is_active", True)
                 await set_worker_active(phone, new_active)
+                await clear_worker_ping(phone)
                 if new_active:
                     await send_message(phone, get_message(RESUME_CONFIRMED, lang))
                 else:
@@ -360,6 +364,7 @@ async def route_message(phone: str, text: str, msg_type: str = "text",
             return
         elif lower == "3":
             temp_data["intent"] = "employer"
+            temp_data["_is_worker"] = True
             await upsert_conversation(phone, "EMPLOYER_QUERY", temp_data, user_type="employer")
             await send_message(phone, get_message(EMPLOYER_ASK_QUERY, lang))
             return
@@ -392,16 +397,34 @@ async def route_message(phone: str, text: str, msg_type: str = "text",
                 await send_message(phone, get_message(EMPLOYER_ASK_QUERY, lang))
                 return
 
-            results_json = temp_data.get("_last_search_results_data")
+            last_search_id = temp_data.get("_last_search_id")
+            results_json = None
+            if last_search_id:
+                search_row = await get_search(last_search_id)
+                results_json = (search_row or {}).get("results_data")
             if results_json:
                 try:
-                    if isinstance(results_json, str):
-                        results = json.loads(results_json)
+                    results = json.loads(results_json) if isinstance(results_json, str) else results_json
+                    # Re-check live status so paused/deleted workers are never replayed (B17).
+                    live_results = []
+                    for w in (results or []):
+                        wp = w.get("phone")
+                        if not wp:
+                            continue
+                        cur = await get_worker_by_phone(wp)
+                        if (
+                            cur
+                            and cur.get("name") != "[DELETED]"
+                            and cur.get("is_active", False)
+                            and cur.get("approval_status") == "approved"
+                        ):
+                            live_results.append(w)
+                    if live_results:
+                        msg = format_results_message(live_results, lang)
+                        await send_message(phone, msg)
+                        track(phone, analytics.EMPLOYER_RESULTS_REPLAYED)
                     else:
-                        results = results_json
-                    msg = format_results_message(results, lang)
-                    await send_message(phone, msg)
-                    track(phone, analytics.EMPLOYER_RESULTS_REPLAYED)
+                        await send_message(phone, get_message(RETURNING_RESULTS_EXPIRED, lang))
                 except Exception as e:
                     log_error(logger, "Failed to replay results", error=str(e))
                     await send_message(phone, get_message(GENERIC_ERROR, lang))
@@ -421,8 +444,22 @@ async def route_message(phone: str, text: str, msg_type: str = "text",
             await send_message(phone, get_message(EMPLOYER_ASK_QUERY, lang))
             return
         elif lower == "3":
-            temp_data["intent"] = "worker"
-            await upsert_conversation(phone, "WORKER_INTRO", temp_data, user_type="worker")
+            new_td = {"language": lang, "intent": "worker"}
+            worker = await get_worker_by_phone(phone)
+            if worker and worker.get("name") != "[DELETED]":
+                skill_display = get_canonical_display_name(
+                    worker.get("canonical_skill", ""))
+                await send_message(phone, get_message(
+                    WORKER_ALREADY_REGISTERED, lang,
+                    name=worker.get("name", ""),
+                    skill=skill_display,
+                ))
+                new_td["_existing_worker"] = True
+                new_td["_is_worker"] = True
+                await upsert_conversation(phone, "WORKER_ALREADY_EXISTS", new_td,
+                                           user_type="worker")
+                return
+            await upsert_conversation(phone, "WORKER_INTRO", new_td, user_type="worker")
             await send_message(phone, get_message(WORKER_INTRO_ASK, lang))
             return
         else:

@@ -62,16 +62,32 @@ def verify_admin(credentials: HTTPBasicCredentials = Depends(security)):
     return credentials.username
 
 
+# ─── Pagination Helper (avoids silent PostgREST 1000-row cap) ──
+
+def _fetch_all_rows(query_factory, page_size: int = 1000, max_rows: int = 50000) -> list[dict]:
+    """Page through a PostgREST query builder until exhausted or max_rows hit."""
+    rows: list[dict] = []
+    offset = 0
+    while offset < max_rows:
+        end = min(offset + page_size - 1, max_rows - 1)
+        result = query_factory().range(offset, end).execute()
+        batch = result.data or []
+        rows.extend(batch)
+        if len(batch) < (end - offset + 1):
+            break
+        offset += len(batch)
+    return rows
+
+
 # ─── Analytics Helper Queries ──────────────────────────────────
 
 async def _get_funnel_stats(days: int = 7) -> dict:
     """Get funnel conversion stats from events table."""
     try:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-        result = get_client().table("events").select(
-            "event_type"
-        ).gte("created_at", cutoff).execute()
-        rows = result.data or []
+        rows = _fetch_all_rows(
+            lambda: get_client().table("events").select("event_type").gte("created_at", cutoff)
+        )
 
         counts = {}
         for r in rows:
@@ -102,19 +118,19 @@ async def _get_daily_stats(days: int = 30) -> list[dict]:
     try:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
 
-        workers_result = get_client().table("workers").select(
-            "created_at"
-        ).gte("created_at", cutoff).execute()
-
-        searches_result = get_client().table("searches").select(
-            "created_at, paid, waived, amount_paise"
-        ).gte("created_at", cutoff).execute()
-
-        events_result = get_client().table("events").select(
-            "created_at, event_type"
-        ).gte("created_at", cutoff).in_(
-            "event_type", ["first_message"]
-        ).execute()
+        worker_rows = _fetch_all_rows(
+            lambda: get_client().table("workers").select("created_at").gte("created_at", cutoff)
+        )
+        search_rows = _fetch_all_rows(
+            lambda: get_client().table("searches").select(
+                "created_at, paid, waived, amount_paise"
+            ).gte("created_at", cutoff)
+        )
+        event_rows = _fetch_all_rows(
+            lambda: get_client().table("events").select(
+                "created_at, event_type"
+            ).gte("created_at", cutoff).in_("event_type", ["first_message"])
+        )
 
         daily = {}
         for d in range(days):
@@ -122,12 +138,12 @@ async def _get_daily_stats(days: int = 30) -> list[dict]:
             daily[date] = {"date": date, "new_users": 0, "workers": 0,
                            "searches": 0, "paid": 0, "revenue": 0}
 
-        for w in (workers_result.data or []):
+        for w in worker_rows:
             dt = w.get("created_at", "")[:10]
             if dt in daily:
                 daily[dt]["workers"] += 1
 
-        for s in (searches_result.data or []):
+        for s in search_rows:
             dt = s.get("created_at", "")[:10]
             if dt in daily:
                 daily[dt]["searches"] += 1
@@ -135,7 +151,7 @@ async def _get_daily_stats(days: int = 30) -> list[dict]:
                     daily[dt]["paid"] += 1
                     daily[dt]["revenue"] += int(s.get("amount_paise") or 0)
 
-        for e in (events_result.data or []):
+        for e in event_rows:
             dt = e.get("created_at", "")[:10]
             if dt in daily:
                 daily[dt]["new_users"] += 1
@@ -149,10 +165,9 @@ async def _get_daily_stats(days: int = 30) -> list[dict]:
 async def _get_skill_distribution() -> list[dict]:
     """Get worker count by skill."""
     try:
-        result = get_client().table("workers").select(
-            "canonical_skill, is_active"
-        ).execute()
-        rows = result.data or []
+        rows = _fetch_all_rows(
+            lambda: get_client().table("workers").select("canonical_skill, is_active")
+        )
 
         skills = {}
         for r in rows:
@@ -172,10 +187,9 @@ async def _get_skill_distribution() -> list[dict]:
 async def _get_city_distribution() -> list[dict]:
     """Get worker count by city."""
     try:
-        result = get_client().table("workers").select(
-            "city, is_active"
-        ).execute()
-        rows = result.data or []
+        rows = _fetch_all_rows(
+            lambda: get_client().table("workers").select("city, is_active")
+        )
 
         cities = {}
         for r in rows:
@@ -196,10 +210,9 @@ async def _get_top_searched_skills(days: int = 30) -> list[dict]:
     """Get most searched skills."""
     try:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-        result = get_client().table("searches").select(
-            "canonical_skill, paid"
-        ).gte("created_at", cutoff).execute()
-        rows = result.data or []
+        rows = _fetch_all_rows(
+            lambda: get_client().table("searches").select("canonical_skill, paid").gte("created_at", cutoff)
+        )
 
         skills = {}
         for r in rows:
@@ -223,11 +236,11 @@ async def _get_stuck_conversations(hours: int = 24) -> list[dict]:
         cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
         terminal_states = ["IDLE", "WORKER_COMPLETE", "EMPLOYER_COMPLETE"]
 
-        result = get_client().table("conversations").select(
-            "phone, user_type, state, updated_at"
-        ).lt("updated_at", cutoff).execute()
-
-        rows = result.data or []
+        rows = _fetch_all_rows(
+            lambda: get_client().table("conversations").select(
+                "phone, user_type, state, updated_at"
+            ).lt("updated_at", cutoff)
+        )
         stuck = [r for r in rows if r.get("state") not in terminal_states]
         stuck.sort(key=lambda x: x.get("updated_at", ""), reverse=True)
         return stuck[:50]
@@ -297,6 +310,7 @@ async def dashboard(request: Request, username: str = Depends(verify_admin)):
 async def workers_page(request: Request, page: int = 1,
                         city: str = "", skill: str = "",
                         username: str = Depends(verify_admin)):
+    page = max(1, page)
     per_page = 20
     offset = (page - 1) * per_page
     workers, total = await get_all_workers(
@@ -339,20 +353,22 @@ async def toggle_worker(phone: str = Form(...), active: str = Form(...),
                          page: int = Form(1), city: str = Form(""),
                          skill: str = Form(""),
                          username: str = Depends(verify_admin)):
+    from urllib.parse import urlencode
     is_active = active.lower() == "true"
     await set_worker_active(phone, is_active)
-    params = f"?page={page}"
+    params = {"page": max(1, page)}
     if city:
-        params += f"&city={city}"
+        params["city"] = city
     if skill:
-        params += f"&skill={skill}"
-    return RedirectResponse(url=f"/admin/workers{params}", status_code=303)
+        params["skill"] = skill
+    return RedirectResponse(url=f"/admin/workers?{urlencode(params)}", status_code=303)
 
 
 @router.get("/searches", response_class=HTMLResponse)
 async def searches_page(request: Request, page: int = 1,
                          paid: str = "",
                          username: str = Depends(verify_admin)):
+    page = max(1, page)
     per_page = 20
     offset = (page - 1) * per_page
     paid_filter = None
@@ -383,11 +399,12 @@ async def _get_profile_health() -> dict:
     Returns {'bands': {...}, 'total', 'average_score'}."""
     from utils.profile_score import score_band_distribution
     try:
-        result = get_client().table("workers").select(
-            "name, canonical_skill, skills, area, city, experience_years, "
-            "languages, latitude, longitude, photo_url, embedding, is_active"
-        ).eq("is_active", True).execute()
-        workers = result.data or []
+        workers = _fetch_all_rows(
+            lambda: get_client().table("workers").select(
+                "name, canonical_skill, skills, area, city, experience_years, "
+                "languages, latitude, longitude, photo_url, embedding, is_active"
+            ).eq("is_active", True)
+        )
         return score_band_distribution(workers)
     except Exception as e:
         log_error(logger, "Failed to get profile health", error=str(e))
@@ -437,6 +454,7 @@ async def analytics_page(request: Request, days: int = 7,
 async def conversations_page(request: Request, page: int = 1,
                                state: str = "",
                                username: str = Depends(verify_admin)):
+    page = max(1, page)
     per_page = 30
     offset = (page - 1) * per_page
     conversations, total = await _get_all_conversations(
@@ -563,7 +581,23 @@ async def workers_add_submit(
         "service_radius": service_radius or "nearby",
     }
 
-    created = await create_worker(worker_data)
+    if existing and existing.get("name") == "[DELETED]":
+        # Reuse the soft-deleted tombstone row instead of hitting UNIQUE(phone).
+        from integrations.supabase_client import update_worker
+        reset_data = {
+            **worker_data,
+            "verification_status": "none",
+            "verification_id_url": None,
+            "verified_at": None,
+            "photo_url": None,
+            "voice_intro_url": None,
+            "rating_sum": 0,
+            "rating_count": 0,
+            "last_pinged_at": None,
+        }
+        created = await update_worker(norm_phone, reset_data)
+    else:
+        created = await create_worker(worker_data)
     if not created:
         return _redir({"error": "Failed to create worker (see server logs)"})
 
@@ -609,13 +643,15 @@ async def _get_unmatched_terms(days: int = 7, limit: int = 20) -> list[dict]:
     """
     try:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-        result = get_client().table("events").select(
-            "event_type, event_data"
-        ).in_("event_type",
-              ["search_term_unresolved", "worker_skill_unresolved"]
-        ).gte("created_at", cutoff).execute()
+        rows = _fetch_all_rows(
+            lambda: get_client().table("events").select(
+                "event_type, event_data"
+            ).in_("event_type",
+                  ["search_term_unresolved", "worker_skill_unresolved"]
+            ).gte("created_at", cutoff)
+        )
         counts: dict = {}
-        for r in (result.data or []):
+        for r in rows:
             data = r.get("event_data") or {}
             if isinstance(data, str):
                 try:
@@ -646,12 +682,14 @@ async def _get_zero_result_searches(days: int = 7, limit: int = 15) -> list[dict
     """Skill+city combos where searches found no workers — recruit here."""
     try:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-        result = get_client().table("events").select(
-            "event_data"
-        ).eq("event_type", "employer_no_workers_found"
-        ).gte("created_at", cutoff).execute()
+        rows = _fetch_all_rows(
+            lambda: get_client().table("events").select(
+                "event_data"
+            ).eq("event_type", "employer_no_workers_found"
+            ).gte("created_at", cutoff)
+        )
         counts: dict = {}
-        for r in (result.data or []):
+        for r in rows:
             data = r.get("event_data") or {}
             if isinstance(data, str):
                 try:
@@ -819,8 +857,16 @@ async def workers_request_id(phone: str = Form(...),
         # lands and they can send VERIFY themselves when free.
         if state in ("IDLE", "WORKER_COMPLETE", "RETURNING_WORKER_MENU",
                      "EMPLOYER_COMPLETE", "WORKER_MEDIA"):
+            existing_td = (convo or {}).get("temp_data")
+            if isinstance(existing_td, str):
+                try:
+                    existing_td = json.loads(existing_td)
+                except (json.JSONDecodeError, TypeError):
+                    existing_td = {}
+            merged_td = dict(existing_td) if isinstance(existing_td, dict) else {}
+            merged_td.setdefault("language", lang)
             await upsert_conversation(phone, "WORKER_VERIFY_ID",
-                                       {"language": lang}, user_type="worker")
+                                       merged_td, user_type="worker")
         log_info(logger, "ID request sent", phone=phone, by=username,
                  state_moved=state)
 

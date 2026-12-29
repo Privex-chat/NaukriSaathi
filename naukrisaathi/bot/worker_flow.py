@@ -47,6 +47,7 @@ from integrations.supabase_client import (
 from utils.phone import normalise_phone, mask_phone
 from integrations.whatsapp import send_message
 from utils.text import clean_text, extract_number, is_affirmative, is_negative
+from utils.request_guard import LLMBudgetExceededError
 from utils.logger import get_logger, log_info, log_error
 from utils.analytics import track
 from utils.profile_score import get_completeness_nudge
@@ -243,6 +244,8 @@ async def handle_worker_intro(phone: str, text: str, temp_data: dict) -> None:
 
     try:
         extracted = await extract_entities(cleaned)
+    except LLMBudgetExceededError:
+        raise
     except Exception as e:
         log_error(logger, "Entity extraction failed", error=str(e))
         extracted = {
@@ -270,7 +273,7 @@ async def handle_worker_intro(phone: str, text: str, temp_data: dict) -> None:
         temp_data["area"] = extracted["area"]
     if extracted.get("city"):
         temp_data["city"] = extracted["city"]
-    if extracted.get("experience_years"):
+    if extracted.get("experience_years") is not None:
         temp_data["experience_years"] = extracted["experience_years"]
     if extracted.get("languages"):
         temp_data["languages"] = extracted["languages"]
@@ -437,6 +440,25 @@ def _parse_gender(cleaned: str) -> str | None:
     return None
 
 
+_KNOWN_LANG_TOKENS = {
+    "hindi", "english", "punjabi", "marathi", "hinglish",
+    "gujarati", "bengali", "tamil", "telugu", "kannada", "malayalam", "urdu",
+    "haryanvi", "bhojpuri", "rajasthani", "odia", "oriya", "assamese", "nepali",
+}
+
+
+def _looks_like_non_value(text: str) -> bool:
+    """True if text looks like a bare number, gender token, or language list (not a name/city)."""
+    tokens = [t.strip(",.;:") for t in text.lower().split() if t.strip(",.;:")]
+    if not tokens:
+        return True
+    if any(ch.isdigit() for ch in text):
+        return True
+    if all(t in _GENDER_TOKENS or t in _KNOWN_LANG_TOKENS for t in tokens):
+        return True
+    return False
+
+
 async def handle_worker_details(phone: str, text: str, temp_data: dict) -> None:
     """
     WORKER_DETAILS: Collect whatever was missing.
@@ -451,11 +473,16 @@ async def handle_worker_details(phone: str, text: str, temp_data: dict) -> None:
 
     try:
         extracted = await extract_entities(cleaned)
+    except LLMBudgetExceededError:
+        raise
     except Exception:
         extracted = {}
 
     if not temp_data.get("name"):
-        temp_data["name"] = extracted.get("name") or cleaned.split()[0] if cleaned else "Worker"
+        if extracted.get("name"):
+            temp_data["name"] = extracted["name"]
+        elif not _looks_like_non_value(cleaned) and len(cleaned.split()) <= 3:
+            temp_data["name"] = cleaned
 
     if not temp_data.get("canonical_skill"):
         skill = extracted.get("canonical_skill")
@@ -468,7 +495,10 @@ async def handle_worker_details(phone: str, text: str, temp_data: dict) -> None:
         temp_data["area"] = extracted["area"]
 
     if not temp_data.get("city"):
-        temp_data["city"] = extracted.get("city") or cleaned
+        if extracted.get("city"):
+            temp_data["city"] = extracted["city"]
+        elif not _looks_like_non_value(cleaned) and len(cleaned.split()) <= 3:
+            temp_data["city"] = cleaned
 
     if temp_data.get("experience_years") is None:
         exp = extracted.get("experience_years") or extract_number(cleaned)
@@ -573,6 +603,8 @@ async def handle_worker_confirm(phone: str, text: str, temp_data: dict) -> None:
     # They typed something — try to use it as a correction
     try:
         extracted = await extract_entities(cleaned)
+    except LLMBudgetExceededError:
+        raise
     except Exception:
         extracted = {}
 
@@ -592,7 +624,7 @@ async def handle_worker_confirm(phone: str, text: str, temp_data: dict) -> None:
     if extracted.get("city"):
         temp_data["city"] = extracted["city"]
         changed = True
-    if extracted.get("experience_years"):
+    if extracted.get("experience_years") is not None:
         temp_data["experience_years"] = extracted["experience_years"]
         changed = True
     if extracted.get("languages"):
@@ -732,20 +764,38 @@ async def notify_waiting_employers(worker_phone: str, skills: list[str],
     """
     Background: fulfil notify-me requests. When a worker becomes searchable
     (admin approval, or an approved worker adds a skill), message every
-    employer who asked "tell me when a {skill} joins in {city}".
+    employer who asked "tell me when a {skill} joins in {city}" whose
+    saved preferences (gender, verified_only, language) match this worker.
     """
     try:
         skills = [s for s in (skills or []) if s]
         if not skills or not city:
             return
         canonical = skills[0]
-        skill_display = get_canonical_display_name(canonical)
+
+        worker = await get_worker_by_phone(worker_phone)
+        if not worker or worker.get("name") == "[DELETED]" or not worker.get("is_active", True):
+            return
+        worker_gender = (worker.get("gender") or "").lower().strip()
+        worker_verified = worker.get("verification_status") == "verified"
+        worker_langs = {
+            l.lower().strip() for l in (worker.get("languages") or []) if isinstance(l, str)
+        }
 
         searches = await get_pending_notify_searches(skills, city)
         notified_employers: set = set()
         for s in searches:
             employer_phone = s.get("employer_phone")
             if not employer_phone or employer_phone == worker_phone:
+                continue
+            # Honour saved employer preferences (B8).
+            req_gender = (s.get("preferred_gender") or "").lower().strip()
+            if req_gender and worker_gender != req_gender:
+                continue
+            if s.get("verified_only") and not worker_verified:
+                continue
+            req_lang = (s.get("preferred_language") or "").lower().strip()
+            if req_lang and req_lang not in worker_langs:
                 continue
             # One message per employer even if they saved multiple requests —
             # but mark every one of their matching rows as fulfilled.
@@ -861,7 +911,10 @@ async def handle_worker_media(phone: str, text: str, temp_data: dict,
             field = _MEDIA_FIELDS.get(kind, "photo_url")
             worker = await get_worker_by_phone(phone)
             old_url = (worker or {}).get(field)
-            await update_worker(phone, {field: staged["url"]})
+            ok = await update_worker(phone, {field: staged["url"]})
+            if not ok:
+                await _finish(GENERIC_ERROR)
+                return
             if old_url:
                 delete_media_object(old_url)   # exactly one copy — the latest
             temp_data.pop("_staged_media", None)
@@ -944,6 +997,8 @@ async def handle_worker_add_skill(phone: str, text: str, temp_data: dict) -> Non
             cand = extracted.get("canonical_skill")
             if cand:
                 new_skill = resolve_skill(cand)
+        except LLMBudgetExceededError:
+            raise
         except Exception as e:
             log_error(logger, "Add-skill extraction failed", error=str(e))
     if not new_skill:

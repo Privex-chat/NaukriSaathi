@@ -38,7 +38,7 @@ from integrations.supabase_client import (
     get_user_language,
 )
 from integrations.whatsapp import init_whatsapp, send_message
-from integrations.evolution_client import init_evolution
+from integrations.evolution_client import init_evolution, close_evolution
 from integrations.meta_client import init_meta
 from intelligence.skills_taxonomy import get_canonical_display_name
 from bot.messages import (
@@ -134,68 +134,73 @@ async def send_digests() -> None:
         )
 
     print(f"[ENV: {app_env}]")
-    leads = await get_pending_worker_leads(hours=24)
-    if not leads:
-        print("No pending worker leads. Nothing to do.")
-        return
+    try:
+        leads = await get_pending_worker_leads(hours=168)
+        if not leads:
+            print("No pending worker leads. Nothing to do.")
+            return
 
-    grouped = _group_leads_by_worker(leads)
-    print(f"Found {len(leads)} pending leads across {len(grouped)} workers\n")
+        grouped = _group_leads_by_worker(leads)
+        print(f"Found {len(leads)} pending leads across {len(grouped)} workers\n")
 
-    sent_count = 0
-    failed_count = 0
+        sent_count = 0
+        failed_count = 0
 
-    for worker_phone, worker_leads_list in grouped.items():
-        lead_ids = [l["id"] for l in worker_leads_list if l.get("id")]
+        for worker_phone, worker_leads_list in grouped.items():
+            lead_ids = [l["id"] for l in worker_leads_list if l.get("id")]
 
-        # Look up worker to personalize + pick language.
-        worker = await get_worker_by_phone(worker_phone)
-        if not worker:
-            # Worker row got deleted between delivery and digest —
-            # mark as failed and move on.
-            log_error(logger, "Worker not found for digest", phone=worker_phone)
-            await mark_leads_failed(lead_ids)
-            failed_count += 1
-            continue
-
-        if not worker.get("is_active", True):
-            # Paused/inactive workers still get the digest only if they
-            # haven't explicitly paused. If they have, skip.
-            log_info(logger, "Skipping inactive worker", phone=worker_phone)
-            await mark_leads_notified(lead_ids)  # mark so we don't re-queue
-            continue
-
-        worker_lang = await get_user_language(worker_phone)
-        message_text, lang = _compose_digest(worker, worker_leads_list,
-                                             lang=worker_lang)
-
-        try:
-            ok = await send_message(worker_phone, message_text)
-            if ok:
-                await mark_leads_notified(lead_ids)
-                sent_count += 1
-                track(worker_phone, analytics.WORKER_LEAD_NOTIFICATION_SENT, {
-                    "lead_count": len(worker_leads_list),
-                    "language": lang,
-                })
-                print(f"  ✅ Digest sent: {worker.get('name', 'Worker')} "
-                      f"({worker_phone}) — {len(worker_leads_list)} lead(s)")
-            else:
+            # Look up worker to personalize + pick language.
+            worker = await get_worker_by_phone(worker_phone)
+            if not worker or worker.get("name") == "[DELETED]":
+                log_error(logger, "Worker not found for digest", phone=worker_phone)
                 await mark_leads_failed(lead_ids)
                 failed_count += 1
-                print(f"  ❌ Send failed: {worker_phone}")
-        except Exception as e:
-            log_error(logger, "Digest send error", phone=worker_phone, error=str(e))
-            await mark_leads_failed(lead_ids)
-            failed_count += 1
-            print(f"  ❌ Error: {worker_phone}: {e}")
+                continue
 
-        # Gentle throttle — don't flood WhatsApp gateway.
-        await asyncio.sleep(1)
+            if not worker.get("is_active", True) or worker.get("approval_status") != "approved":
+                # Explicitly paused or unapproved workers should not receive lead digests.
+                log_info(logger, "Skipping inactive/unapproved worker", phone=worker_phone)
+                await mark_leads_notified(lead_ids)  # mark so we don't re-queue
+                continue
 
-    print(f"\n{'='*50}")
-    print(f"  ✅ Sent: {sent_count}  |  ❌ Failed: {failed_count}  |  "
-          f"Workers: {len(grouped)}  |  Leads: {len(leads)}")
+            worker_lang = await get_user_language(worker_phone)
+            message_text, lang = _compose_digest(worker, worker_leads_list,
+                                                 lang=worker_lang)
+
+            try:
+                ok = await send_message(worker_phone, message_text)
+                if ok:
+                    await mark_leads_notified(lead_ids)
+                    sent_count += 1
+                    track(worker_phone, analytics.WORKER_LEAD_NOTIFICATION_SENT, {
+                        "lead_count": len(worker_leads_list),
+                        "language": lang,
+                    })
+                    print(f"  ✅ Digest sent: {worker.get('name', 'Worker')} "
+                          f"({worker_phone}) — {len(worker_leads_list)} lead(s)")
+                else:
+                    await mark_leads_failed(lead_ids)
+                    failed_count += 1
+                    print(f"  ❌ Send failed: {worker_phone}")
+            except Exception as e:
+                log_error(logger, "Digest send error", phone=worker_phone, error=str(e))
+                await mark_leads_failed(lead_ids)
+                failed_count += 1
+                print(f"  ❌ Error: {worker_phone}: {e}")
+
+            # Gentle throttle — don't flood WhatsApp gateway.
+            await asyncio.sleep(1)
+
+        print(f"\n{'='*50}")
+        print(f"  ✅ Sent: {sent_count}  |  ❌ Failed: {failed_count}  |  "
+              f"Workers: {len(grouped)}  |  Leads: {len(leads)}")
+    finally:
+        current = asyncio.current_task()
+        pending = [t for t in asyncio.all_tasks() if t is not current and not t.done()]
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        if whatsapp_mode == "evolution":
+            await close_evolution()
 
 
 if __name__ == "__main__":

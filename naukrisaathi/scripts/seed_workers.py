@@ -33,7 +33,7 @@ logger = get_logger("scripts.seed_workers")
 
 
 async def seed():
-    csv_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "_data_", "workers.csv")
+    csv_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "workers.csv")
 
     if not os.path.exists(csv_path):
         print(f"❌ CSV file not found at {csv_path}")

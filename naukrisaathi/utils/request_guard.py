@@ -4,6 +4,7 @@ Prevents double-processing, race conditions, and spam.
 """
 
 import asyncio
+import contextvars
 import time
 from collections import OrderedDict
 from utils.logger import get_logger, log_info, log_warning
@@ -159,3 +160,28 @@ def consume_llm_budget(phone: str) -> bool:
 
     _llm_budget[phone] = (day, count + 1)
     return True
+
+
+# Active inbound phone for charging LLM budget strictly when an LLM call executes.
+_current_llm_phone: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "current_llm_phone", default=None,
+)
+
+
+class LLMBudgetExceededError(Exception):
+    """Raised when the current inbound phone has exhausted its daily LLM budget."""
+
+
+def set_current_llm_phone(phone: str | None) -> contextvars.Token:
+    return _current_llm_phone.set(phone)
+
+
+def reset_current_llm_phone(token: contextvars.Token) -> None:
+    _current_llm_phone.reset(token)
+
+
+def charge_current_llm_budget() -> None:
+    """Charge 1 unit of daily LLM budget to the active request phone, if any."""
+    phone = _current_llm_phone.get()
+    if phone and not consume_llm_budget(phone):
+        raise LLMBudgetExceededError(phone)

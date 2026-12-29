@@ -12,6 +12,7 @@ not "ਚੰਡੀਗੜ੍ਹ" or "चंडीगढ़") and the ILIKE queries
 from integrations import groq_client, claude_client
 from intelligence.skills_taxonomy import get_all_canonical_keys
 from utils.input_sanitizer import sanitize_for_llm, wrap_user_input
+from utils.request_guard import charge_current_llm_budget
 from utils.logger import get_logger, log_info, log_error, log_warning
 
 logger = get_logger("intelligence.extractor")
@@ -208,6 +209,7 @@ async def extract_entities(message: str) -> dict:
     Primary: Groq. Fallback: Claude (if Groq fails or returns low confidence).
     Returns a dict with extracted fields. area/city are always English.
     """
+    charge_current_llm_budget()
     skill_keys = ", ".join(get_all_canonical_keys())
     safe_message = wrap_user_input(message)
     user_prompt = f'Worker message: {safe_message}\n\nAvailable canonical skill keys: {skill_keys}'
@@ -274,9 +276,11 @@ async def extract_entities(message: str) -> dict:
 async def extract_employer_query(message: str) -> dict:
     """
     Extract skill and location from an employer's search message.
+    Primary: Groq. Fallback: Claude (if Groq fails or returns low confidence).
     Returns dict with 'canonical_skill', 'area', 'city', 'confidence'.
     area and city are always in English Roman script.
     """
+    charge_current_llm_budget()
     skill_keys = ", ".join(get_all_canonical_keys())
     system_prompt = _EMPLOYER_EXTRACTION_SYSTEM_PROMPT_TEMPLATE.format(
         skill_keys=skill_keys
@@ -285,32 +289,38 @@ async def extract_employer_query(message: str) -> dict:
     safe_message = wrap_user_input(message)
     user_prompt = f'Employer message: {safe_message}'
 
+    extracted = None
+
     try:
-        result = await groq_client.extract_json(
+        extracted = await groq_client.extract_json(
             system_prompt=system_prompt,
             user_message=user_prompt,
         )
         log_info(logger, "Employer query extraction via Groq",
-                 skill=result.get("canonical_skill"),
-                 city=result.get("city"),
-                 area=result.get("area"),
-                 confidence=result.get("confidence"))
-        return result
+                 skill=extracted.get("canonical_skill"),
+                 city=extracted.get("city"),
+                 area=extracted.get("area"),
+                 confidence=extracted.get("confidence"))
     except Exception as e:
         log_warning(logger, "Groq employer extraction failed", error=str(e))
 
-    try:
-        result = await claude_client.extract_json(
-            system_prompt=system_prompt,
-            user_message=user_prompt,
-        )
-        log_info(logger, "Employer query extraction via Claude (fallback)",
-                 skill=result.get("canonical_skill"),
-                 city=result.get("city"),
-                 area=result.get("area"))
-        return result
-    except Exception as e2:
-        log_error(logger, "Both Groq and Claude employer extraction failed", error=str(e2))
+    if extracted is None or extracted.get("confidence") == "low":
+        try:
+            claude_result = await claude_client.extract_json(
+                system_prompt=system_prompt,
+                user_message=user_prompt,
+            )
+            log_info(logger, "Employer query extraction via Claude (fallback)",
+                     skill=claude_result.get("canonical_skill"),
+                     city=claude_result.get("city"),
+                     area=claude_result.get("area"),
+                     confidence=claude_result.get("confidence"))
+            if extracted is None or claude_result.get("confidence") != "low":
+                extracted = claude_result
+        except Exception as e2:
+            log_error(logger, "Claude employer extraction also failed", error=str(e2))
+
+    if extracted is None:
         return {
             "canonical_skill": None,
             "skill_raw": sanitize_for_llm(message),
@@ -322,6 +332,7 @@ async def extract_employer_query(message: str) -> dict:
             "preferred_language": None,
             "confidence": "low",
         }
+    return extracted
 
 
 def _looks_non_roman(text: str) -> bool:

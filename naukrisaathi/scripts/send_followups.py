@@ -38,7 +38,7 @@ from integrations.supabase_client import (
     get_conversation, upsert_conversation,
 )
 from integrations.whatsapp import init_whatsapp, send_message
-from integrations.evolution_client import init_evolution
+from integrations.evolution_client import init_evolution, close_evolution
 from integrations.meta_client import init_meta
 from intelligence.skills_taxonomy import get_canonical_display_name
 from bot.messages import EMPLOYER_FOLLOWUP_ASK, get_message
@@ -92,73 +92,81 @@ async def run() -> None:
         )
 
     print(f"[ENV: {app_env}]")
-    searches = await get_searches_needing_followup(min_hours=22, max_hours=26)
-    if not searches:
-        print("No searches need follow-up right now.")
-        return
+    try:
+        searches = await get_searches_needing_followup(min_hours=22, max_hours=26)
+        if not searches:
+            print("No searches need follow-up right now.")
+            return
 
-    print(f"Found {len(searches)} searches needing follow-up\n")
+        print(f"Found {len(searches)} searches needing follow-up\n")
 
-    sent = 0
-    failed = 0
+        sent = 0
+        failed = 0
 
-    for search in searches:
-        search_id = search.get("id")
-        employer_phone = search.get("employer_phone")
-        canonical = search.get("canonical_skill") or ""
-        skill_display = get_canonical_display_name(canonical) or "worker"
+        for search in searches:
+            search_id = search.get("id")
+            employer_phone = search.get("employer_phone")
+            canonical = search.get("canonical_skill") or ""
+            skill_display = get_canonical_display_name(canonical) or "worker"
 
-        if not employer_phone or not search_id:
-            continue
+            if not employer_phone or not search_id:
+                continue
 
-        # Pull conversation to respect language preference. Don't overwrite
-        # if the employer is mid-flow in something unrelated — skip instead.
-        convo = await get_conversation(employer_phone)
-        temp_data = _parse_temp_data(convo)
-        current_state = (convo or {}).get("state", "IDLE")
+            # Pull conversation to respect language preference. Don't overwrite
+            # if the employer is mid-flow in something unrelated — skip instead.
+            convo = await get_conversation(employer_phone)
+            temp_data = _parse_temp_data(convo)
+            current_state = (convo or {}).get("state", "IDLE")
 
-        # Only move the conversation if they're in a safe resting state.
-        # Mid-flow users get the message but no state bump — the next
-        # message after they finish their current flow will be free.
-        safe_to_move = current_state in (
-            "IDLE", "EMPLOYER_COMPLETE", "EMPLOYER_SEARCH_AGAIN",
-        )
-
-        lang = _pick_language(temp_data)
-        message_text = get_message(EMPLOYER_FOLLOWUP_ASK, lang, skill=skill_display)
-
-        try:
-            ok = await send_message(employer_phone, message_text)
-        except Exception as e:
-            log_error(logger, "Follow-up send error", phone=employer_phone, error=str(e))
-            ok = False
-
-        if not ok:
-            failed += 1
-            print(f"  ❌ Send failed: {employer_phone} (search {search_id[:8]})")
-            continue
-
-        await mark_search_followup(search_id, "asked")
-
-        if safe_to_move:
-            # Stash the search_id so the reply handler can mark it positive/retry.
-            temp_data["_followup_search_id"] = search_id
-            await upsert_conversation(
-                employer_phone, "EMPLOYER_FOLLOWUP_REPLY", temp_data,
-                user_type="employer",
+            # Only move the conversation if they're in a safe resting state.
+            # Mid-flow users get the message but no state bump — the next
+            # message after they finish their current flow will be free.
+            safe_to_move = current_state in (
+                "IDLE", "EMPLOYER_COMPLETE", "EMPLOYER_SEARCH_AGAIN",
             )
 
-        track(employer_phone, analytics.EMPLOYER_FOLLOWUP_SENT, {
-            "search_id": search_id, "state_moved": safe_to_move,
-        })
-        sent += 1
-        print(f"  ✅ Follow-up sent: {employer_phone} (search {search_id[:8]}) "
-              f"— {skill_display}")
+            lang = _pick_language(temp_data)
+            message_text = get_message(EMPLOYER_FOLLOWUP_ASK, lang, skill=skill_display)
 
-        await asyncio.sleep(1)
+            try:
+                ok = await send_message(employer_phone, message_text)
+            except Exception as e:
+                log_error(logger, "Follow-up send error", phone=employer_phone, error=str(e))
+                ok = False
 
-    print(f"\n{'='*50}")
-    print(f"  ✅ Sent: {sent}  |  ❌ Failed: {failed}  |  Total: {len(searches)}")
+            if not ok:
+                failed += 1
+                print(f"  ❌ Send failed: {employer_phone} (search {search_id[:8]})")
+                continue
+
+            await mark_search_followup(search_id, "asked")
+
+            if safe_to_move:
+                # Stash the search_id so the reply handler can mark it positive/retry.
+                temp_data["_followup_search_id"] = search_id
+                await upsert_conversation(
+                    employer_phone, "EMPLOYER_FOLLOWUP_REPLY", temp_data,
+                    user_type="employer",
+                )
+
+            track(employer_phone, analytics.EMPLOYER_FOLLOWUP_SENT, {
+                "search_id": search_id, "state_moved": safe_to_move,
+            })
+            sent += 1
+            print(f"  ✅ Follow-up sent: {employer_phone} (search {search_id[:8]}) "
+                  f"— {skill_display}")
+
+            await asyncio.sleep(1)
+
+        print(f"\n{'='*50}")
+        print(f"  ✅ Sent: {sent}  |  ❌ Failed: {failed}  |  Total: {len(searches)}")
+    finally:
+        current = asyncio.current_task()
+        pending = [t for t in asyncio.all_tasks() if t is not current and not t.done()]
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        if whatsapp_mode == "evolution":
+            await close_evolution()
 
 
 if __name__ == "__main__":

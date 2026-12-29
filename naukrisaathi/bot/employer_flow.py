@@ -32,6 +32,7 @@ from integrations.whatsapp import send_message, send_image, send_audio, send_typ
 from integrations.razorpay_client import create_payment_link
 from matching.engine import find_workers, format_results_message, serialize_results
 from utils.text import clean_text, extract_number, is_affirmative, is_negative
+from utils.request_guard import LLMBudgetExceededError
 from utils.logger import get_logger, log_info, log_error
 from utils.analytics import track
 import utils.analytics as analytics
@@ -258,6 +259,8 @@ async def handle_employer_query(phone: str, text: str, temp_data: dict,
 
     try:
         extracted = await extract_employer_query(cleaned)
+    except LLMBudgetExceededError:
+        raise
     except Exception as e:
         log_error(logger, "Employer extraction failed", error=str(e))
         extracted = {"canonical_skill": None, "area": None, "city": None, "confidence": "low"}
@@ -278,18 +281,14 @@ async def handle_employer_query(phone: str, text: str, temp_data: dict,
 
     temp_data["canonical_skill"] = canonical
     temp_data["skill_raw"] = extracted.get("skill_raw", cleaned)
+    # Reset previous search location & preferences so stale values never leak into a new query.
+    for key in ("area", "city", "preferred_gender", "verified_only", "job_type",
+                "preferred_language"):
+        temp_data.pop(key, None)
     if extracted.get("area"):
         temp_data["area"] = extracted["area"]
     if extracted.get("city"):
         temp_data["city"] = extracted["city"]
-
-    # Preferences — safety filters + personalization (Tier 1/2).
-    # Reset first: each new query states its own preferences. Without this,
-    # "female maid" followed by "plumber chahiye" would silently keep the
-    # female filter and return confusing empty results.
-    for pref_key in ("preferred_gender", "verified_only", "job_type",
-                     "preferred_language"):
-        temp_data.pop(pref_key, None)
     if extracted.get("preferred_gender") in ("male", "female"):
         temp_data["preferred_gender"] = extracted["preferred_gender"]
     if extracted.get("verified_only") is True:
@@ -330,6 +329,8 @@ async def handle_employer_location(phone: str, text: str, temp_data: dict) -> No
 
     try:
         extracted = await extract_employer_query(cleaned)
+    except LLMBudgetExceededError:
+        raise
     except Exception:
         extracted = {}
 
@@ -439,7 +440,7 @@ async def _check_and_offer_results(phone: str, temp_data: dict) -> None:
 
     # ── Payment disabled → free results ──
     if not payment_enabled:
-        results_msg = format_results_message(workers, lang)
+        results_msg = format_results_message(workers, lang, include_header=False)
         header = get_message(EMPLOYER_FREE_RESULTS, lang)
         await send_message(phone, f"{header}\n\n{results_msg}")
         await _send_worker_media(phone, workers)
@@ -492,7 +493,11 @@ async def _check_and_offer_results(phone: str, temp_data: dict) -> None:
 
     await update_conversation_state(phone, "EMPLOYER_AWAITING_PAYMENT", temp_data)
 
-    price_display = search_price_paise // 100
+    price_display = (
+        f"{search_price_paise / 100:.2f}"
+        if search_price_paise % 100
+        else str(search_price_paise // 100)
+    )
 
     await send_message(phone, get_message(EMPLOYER_CONFIRM_AND_PAY, lang,
                                            count=len(workers),
@@ -512,6 +517,8 @@ async def handle_employer_awaiting_payment(phone: str, text: str, temp_data: dic
     cleaned = clean_text(text)
 
     if is_negative(cleaned):
+        for stale_key in ("payment_link_id", "payment_link_url", "search_id", "_pending_worker_ids"):
+            temp_data.pop(stale_key, None)
         await update_conversation_state(phone, "EMPLOYER_QUERY", temp_data)
         await send_message(phone, get_message(EMPLOYER_ASK_QUERY, lang))
         return
@@ -571,7 +578,7 @@ async def handle_employer_payment_complete(phone: str, temp_data: dict,
         except Exception as e:
             log_error(logger, "Failed to create worker leads (paid path)", error=str(e))
 
-    results_msg = format_results_message(workers, lang)
+    results_msg = format_results_message(workers, lang, include_header=False)
     header = get_message(EMPLOYER_PAYMENT_DONE, lang)
     await send_message(phone, f"{header}\n\n{results_msg}")
     await _send_worker_media(phone, workers)
@@ -617,6 +624,10 @@ async def handle_employer_no_workers_followup(phone: str, text: str, temp_data: 
             "canonical_skill": notify_skill,
             "area": notify_area,
             "city": notify_city,
+            "preferred_language": temp_data.get("preferred_language"),
+            "preferred_gender": temp_data.get("preferred_gender"),
+            "verified_only": bool(temp_data.get("verified_only")),
+            "job_type": temp_data.get("job_type"),
             "amount_paise": 0,
             "paid": False,
             "waived": True,
@@ -634,6 +645,8 @@ async def handle_employer_no_workers_followup(phone: str, text: str, temp_data: 
         return
 
     if is_negative(cleaned):
+        for stale_key in ("payment_link_id", "payment_link_url", "search_id", "_pending_worker_ids"):
+            temp_data.pop(stale_key, None)
         await update_conversation_state(phone, "EMPLOYER_QUERY", temp_data)
         await send_message(phone, get_message(EMPLOYER_ASK_QUERY, lang))
         return

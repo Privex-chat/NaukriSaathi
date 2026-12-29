@@ -297,6 +297,10 @@ def format_worker_result(worker: dict, index: int, language: str = "hinglish") -
             parts.append(f"{experience} साल अनुभव")
         elif language == "english":
             parts.append(f"{experience} yrs exp")
+        elif language == "punjabi":
+            parts.append(f"{experience} saal tajurba")
+        elif language == "marathi":
+            parts.append(f"{experience} वर्षे अनुभव")
         else:
             parts.append(f"{experience} saal exp")
     rating_count = worker.get("rating_count") or 0
@@ -316,13 +320,18 @@ def format_worker_result(worker: dict, index: int, language: str = "hinglish") -
     )
 
 
-def format_results_message(workers: list[dict], language: str = "hinglish") -> str:
+def format_results_message(workers: list[dict], language: str = "hinglish",
+                           include_header: bool = True) -> str:
     """Format all search results into a WhatsApp message."""
     if not workers:
         if language == "hindi":
             return "माफ कीजिए, आपके इलाके में कोई वर्कर नहीं मिला। कृपया बाद में दोबारा कोशिश करें।"
         elif language == "english":
             return "Sorry, no workers found in your area. Please try again later."
+        elif language == "punjabi":
+            return "Sorry, tere area vich koi worker nahi milya. Baad vich try karo."
+        elif language == "marathi":
+            return "माफ करा, तुमच्या भागात कोणताही worker मिळाला नाही. कृपया नंतर पुन्हा प्रयत्न करा."
         else:
             return "Sorry, aapke area mein koi worker nahi mila. Baad mein try karo."
 
@@ -336,11 +345,18 @@ def format_results_message(workers: list[dict], language: str = "hinglish") -> s
     elif language == "english":
         header = "✅ Here are workers in your area:\n"
         footer = "\n\nCall them directly. Good luck! 🙏"
+    elif language == "punjabi":
+        header = "✅ Eh hain tere area de workers:\n"
+        footer = "\n\nSeedha call karo. Good luck! 🙏"
+    elif language == "marathi":
+        header = "✅ हे तुमच्या भागातील workers आहेत:\n"
+        footer = "\n\nथेट कॉल करा. शुभेच्छा! 🙏"
     else:
         header = "✅ Yahan hain aapke area ke workers:\n"
         footer = "\n\nDirect call karein. Good luck! 🙏"
 
-    return header + "\n\n".join(lines) + footer
+    body = "\n\n".join(lines) + footer
+    return (header + body) if include_header else body
 
 
 def serialize_results(workers: list[dict]) -> list[dict]:

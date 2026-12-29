@@ -54,7 +54,7 @@
                         {% else %}<span class="badge badge-red">Unpaid</span>{% endif %}
                     </td>
                     <td class="text-right">{{ s.results_sent or 0 }}</td>
-                    <td class="text-right">₹{{ (s.amount_paise or 2000) // 100 }}</td>
+                    <td class="text-right">₹{{ (s.amount_paise if s.amount_paise is not none else 2000) // 100 }}</td>
                     <td class="text-muted text-sm">{{ s.created_at[:16] if s.created_at else '-' }}</td>
                 </tr>
                 {% endfor %}

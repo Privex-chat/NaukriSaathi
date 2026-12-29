@@ -17,11 +17,17 @@ def clean_text(text: str) -> str:
 
 
 def extract_number(text: str) -> int | None:
-    """Extract first integer from text. E.g. '15 saal' → 15, 'ten' → None."""
+    """Extract first integer from text. E.g. '15 saal' → 15, 'twenty five' → 25, 'don't' → None."""
     if not text:
         return None
-    # Hindi/Hinglish number words
-    hindi_numbers = {
+    # Prefer explicit digits first so phrases like "do you have 10" return 10.
+    match = re.search(r"\d+", text)
+    if match:
+        return int(match.group())
+
+    # Hindi/Hinglish/English number words — match longest phrases first on word boundaries
+    # so "twenty five" beats "five" and "do"/"ek"/"one" never match inside "don't"/"week"/"phone".
+    number_words = {
         "ek": 1, "do": 2, "teen": 3, "chaar": 4, "paanch": 5,
         "chhah": 6, "saat": 7, "aath": 8, "nau": 9, "das": 10,
         "gyarah": 11, "barah": 12, "terah": 13, "chaudah": 14, "pandrah": 15,
@@ -33,14 +39,9 @@ def extract_number(text: str) -> int | None:
         "twenty": 20, "twenty five": 25, "thirty": 30, "forty": 40, "fifty": 50,
     }
     lower = text.lower().strip()
-    for word, num in hindi_numbers.items():
-        if word in lower:
+    for word, num in sorted(number_words.items(), key=lambda kv: len(kv[0]), reverse=True):
+        if re.search(rf"\b{re.escape(word)}\b", lower):
             return num
-
-    # Try extracting digits
-    match = re.search(r"\d+", text)
-    if match:
-        return int(match.group())
     return None
 
 

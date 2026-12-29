@@ -294,13 +294,25 @@ def _purge_worker_storage(worker: dict) -> None:
                       phone=worker.get("phone"), error=str(e))
 
 
-# Column resets applied on both delete paths so no stale references remain.
+# Column resets applied on both delete paths so no stale PII or references remain.
 _ERASURE_COLUMNS = {
     "photo_url": None,
     "voice_intro_url": None,
     "verification_id_url": None,
     "verification_status": "none",
     "is_verified": False,
+    "area": None,
+    "city": "",
+    "skill_raw": None,
+    "skills": [],
+    "skill_tags": [],
+    "languages": [],
+    "gender": None,
+    "experience_years": None,
+    "latitude": None,
+    "longitude": None,
+    "embedding": None,
+    "last_pinged_at": None,
 }
 
 
@@ -432,15 +444,57 @@ async def search_workers(canonical_skill: str, city: str, area: str | None = Non
 
 
 async def get_workers_needing_ping(days: int = 14) -> list[dict]:
+    """Approved, active, non-deleted workers inactive for ``days``+ and not yet pinged."""
     try:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
         result = get_client().table("workers").select("*").eq(
             "is_active", True
-        ).lt("updated_at", cutoff).execute()
+        ).eq("approval_status", "approved").neq(
+            "name", "[DELETED]"
+        ).is_("last_pinged_at", "null").lt("updated_at", cutoff).execute()
         return result.data or []
     except Exception as e:
         log_error(logger, "Failed to get workers for ping", error=str(e))
         return []
+
+
+async def get_workers_to_autopause(grace_days: int = 3) -> list[dict]:
+    """Active workers pinged ``grace_days``+ days ago who have not replied/resumed."""
+    try:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=grace_days)).isoformat()
+        result = get_client().table("workers").select("*").eq(
+            "is_active", True
+        ).eq("approval_status", "approved").neq(
+            "name", "[DELETED]"
+        ).not_.is_("last_pinged_at", "null").lt("last_pinged_at", cutoff).execute()
+        return result.data or []
+    except Exception as e:
+        log_error(logger, "Failed to get workers to auto-pause", error=str(e))
+        return []
+
+
+async def mark_worker_pinged(phone: str) -> bool:
+    """Record when an inactivity ping was sent (without bumping updated_at)."""
+    try:
+        get_client().table("workers").update({
+            "last_pinged_at": datetime.now(timezone.utc).isoformat(),
+        }).eq("phone", phone).execute()
+        return True
+    except Exception as e:
+        log_error(logger, "Failed to mark worker pinged", phone=phone, error=str(e))
+        return False
+
+
+async def clear_worker_ping(phone: str) -> bool:
+    """Clear last_pinged_at when a worker responds or updates their profile."""
+    try:
+        get_client().table("workers").update({
+            "last_pinged_at": None,
+        }).eq("phone", phone).execute()
+        return True
+    except Exception as e:
+        log_error(logger, "Failed to clear worker ping", phone=phone, error=str(e))
+        return False
 
 
 async def get_all_workers(city: str | None = None, skill: str | None = None,
@@ -614,11 +668,11 @@ async def create_worker_leads(leads: list[dict]) -> int:
         return 0
 
 
-async def get_pending_worker_leads(hours: int = 24) -> list[dict]:
+async def get_pending_worker_leads(hours: int = 168) -> list[dict]:
     """
     Return worker leads with status='delivered' created in the last
-    ``hours`` hours. Ordered by worker_phone so the digest job can
-    group contiguously without an extra pass.
+    ``hours`` hours (default 7d so a missed daily cron doesn't orphan leads).
+    Ordered by worker_phone so the digest job can group contiguously.
     """
     try:
         cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
@@ -696,10 +750,8 @@ async def get_worker_lead_stats(days: int = 7) -> dict:
 async def get_searches_needing_followup(min_hours: int = 22,
                                          max_hours: int = 26) -> list[dict]:
     """
-    Return paid searches aged between ``min_hours`` and ``max_hours``
-    that haven't had a follow-up sent yet. This window matches the
-    cron cadence — the job runs hourly, so each search hits exactly
-    once around the 24-hour mark.
+    Return paid searches with delivered results aged between ``min_hours``
+    and ``max_hours`` that haven't had a follow-up sent yet.
     """
     try:
         now = datetime.now(timezone.utc)
@@ -707,7 +759,7 @@ async def get_searches_needing_followup(min_hours: int = 22,
         lower = (now - timedelta(hours=max_hours)).isoformat()
         result = get_client().table("searches").select("*").eq(
             "paid", True
-        ).is_("followup_sent", "null").gte(
+        ).gt("results_sent", 0).is_("followup_sent", "null").gte(
             "created_at", lower
         ).lte("created_at", upper).execute()
         return result.data or []

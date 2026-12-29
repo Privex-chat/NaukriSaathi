@@ -74,6 +74,9 @@ CREATE TABLE IF NOT EXISTS workers (
   rating_sum       INTEGER DEFAULT 0,
   rating_count     INTEGER DEFAULT 0,
 
+  -- Inactivity ping tracking (set by scripts/ping_workers.py, cleared on reply/resume)
+  last_pinged_at   TIMESTAMPTZ,
+
   -- Semantic search
   embedding        vector(384),             -- from paraphrase-multilingual-MiniLM-L12-v2
 
@@ -246,6 +249,10 @@ CREATE INDEX IF NOT EXISTS idx_workers_verification
 CREATE INDEX IF NOT EXISTS idx_workers_approval
   ON workers (approval_status)
   WHERE approval_status = 'pending';
+
+CREATE INDEX IF NOT EXISTS idx_workers_last_pinged
+  ON workers (last_pinged_at)
+  WHERE is_active = true AND last_pinged_at IS NOT NULL;
 
 
 -- ─── Employer Reports (worker-side REPORT command) ────────
