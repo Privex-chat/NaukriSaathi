@@ -10,14 +10,16 @@ from utils.logger import get_logger, log_info, log_error
 logger = get_logger("integrations.razorpay")
 
 _client: razorpay.Client | None = None
+_key_secret: str = ""
 _webhook_secret: str = ""
 _app_base_url: str = ""
 
 
 def init_razorpay(key_id: str, key_secret: str, webhook_secret: str, app_base_url: str):
     """Initialise Razorpay client."""
-    global _client, _webhook_secret, _app_base_url
+    global _client, _key_secret, _webhook_secret, _app_base_url
     _client = razorpay.Client(auth=(key_id, key_secret))
+    _key_secret = key_secret
     _webhook_secret = webhook_secret
     _app_base_url = app_base_url.rstrip("/")
     log_info(logger, "Razorpay client initialised")
@@ -71,13 +73,17 @@ def verify_payment_signature(payment_link_id: str, payment_link_reference_id: st
                               payment_link_status: str, razorpay_payment_id: str,
                               signature: str) -> bool:
     """
-    Verify Razorpay payment callback signature.
-    Returns True if signature is valid.
+    Verify Razorpay Payment Link callback_url (GET redirect) signature.
+    Per Razorpay docs, callback redirects are signed with KEY_SECRET
+    (NOT webhook_secret, which is only for server-to-server POST webhooks).
     """
+    if not _key_secret or not signature:
+        log_error(logger, "Payment signature check failed: missing key secret or signature")
+        return False
     try:
         message = f"{payment_link_id}|{payment_link_reference_id}|{payment_link_status}|{razorpay_payment_id}"
         expected = hmac.new(
-            _webhook_secret.encode("utf-8"),
+            _key_secret.encode("utf-8"),
             message.encode("utf-8"),
             hashlib.sha256,
         ).hexdigest()
@@ -88,9 +94,10 @@ def verify_payment_signature(payment_link_id: str, payment_link_reference_id: st
 
 
 def verify_webhook_signature(body: bytes, signature: str) -> bool:
-    """
-    Verify Razorpay webhook POST signature.
-    """
+    """Verify Razorpay server-to-server webhook POST signature using WEBHOOK_SECRET."""
+    if not _webhook_secret or not signature:
+        log_error(logger, "Webhook signature check failed: missing webhook secret or signature")
+        return False
     try:
         expected = hmac.new(
             _webhook_secret.encode("utf-8"),

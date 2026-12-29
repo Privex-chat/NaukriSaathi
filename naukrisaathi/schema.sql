@@ -409,6 +409,21 @@ END;
 $$;
 
 
+-- ─── Row Level Security ───────────────────────────────────
+-- Backend uses SUPABASE_SERVICE_KEY (bypasses RLS); lock down anon access.
+
+ALTER TABLE workers            ENABLE ROW LEVEL SECURITY;
+ALTER TABLE conversations      ENABLE ROW LEVEL SECURITY;
+ALTER TABLE searches           ENABLE ROW LEVEL SECURITY;
+ALTER TABLE payments           ENABLE ROW LEVEL SECURITY;
+ALTER TABLE events             ENABLE ROW LEVEL SECURITY;
+ALTER TABLE processed_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE worker_leads       ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ratings            ENABLE ROW LEVEL SECURITY;
+ALTER TABLE employer_reports   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE messages           ENABLE ROW LEVEL SECURITY;
+
+
 -- ─── Maintenance ──────────────────────────────────────────
 
 -- Optional: auto-cleanup old dedup entries (run as pg_cron job)

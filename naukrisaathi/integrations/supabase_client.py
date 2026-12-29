@@ -3,11 +3,22 @@ Supabase client — all database operations for NaukriSaathi.
 """
 
 import json
+import re
 from datetime import datetime, timezone, timedelta
 from supabase import create_client, Client
-from utils.logger import get_logger, log_info, log_error
+from utils.logger import get_logger, log_info, log_error, log_warning
 
 logger = get_logger("integrations.supabase")
+
+_CANONICAL_SKILL_RE = re.compile(r"^[a-z0-9_]+$")
+
+
+def _safe_skill_key(skill: str | None) -> str | None:
+    """Allow only canonical snake_case skill keys inside PostgREST .or_() filters."""
+    cleaned = (skill or "").strip().lower()
+    if not cleaned or not _CANONICAL_SKILL_RE.fullmatch(cleaned):
+        return None
+    return cleaned
 
 _client: Client | None = None
 
@@ -341,12 +352,17 @@ async def search_workers(canonical_skill: str, city: str, area: str | None = Non
                 return result.data
 
         # Fallback: standard query with multi-skill support
+        safe_skill = _safe_skill_key(canonical_skill)
+        if not safe_skill:
+            log_warning(logger, "Rejected unsafe skill filter key", skill=canonical_skill)
+            return []
+
         query = get_client().table("workers").select("*").eq(
             "is_active", True).eq("approval_status", "approved")
 
         # Match on canonical_skill OR in skills array
         query = query.or_(
-            f"canonical_skill.eq.{canonical_skill},skills.cs.{{{canonical_skill}}}"
+            f"canonical_skill.eq.{safe_skill},skills.cs.{{{safe_skill}}}"
         )
         query = query.ilike("city", f"%{city}%")
 
@@ -392,8 +408,12 @@ async def get_all_workers(city: str | None = None, skill: str | None = None,
         if city:
             query = query.ilike("city", f"%{city}%")
         if skill:
+            safe_skill = _safe_skill_key(skill)
+            if not safe_skill:
+                log_warning(logger, "Rejected unsafe admin skill filter", skill=skill)
+                return [], 0
             query = query.or_(
-                f"canonical_skill.eq.{skill},skills.cs.{{{skill}}}"
+                f"canonical_skill.eq.{safe_skill},skills.cs.{{{safe_skill}}}"
             )
         query = query.order("created_at", desc=True).range(offset, offset + limit - 1)
         result = query.execute()
@@ -1014,8 +1034,12 @@ async def get_pending_approvals(gender: str | None = None,
         if city:
             query = query.ilike("city", f"%{city}%")
         if skill:
+            safe_skill = _safe_skill_key(skill)
+            if not safe_skill:
+                log_warning(logger, "Rejected unsafe approval skill filter", skill=skill)
+                return []
             query = query.or_(
-                f"canonical_skill.eq.{skill},skills.cs.{{{skill}}}"
+                f"canonical_skill.eq.{safe_skill},skills.cs.{{{safe_skill}}}"
             )
         if verified_only:
             query = query.eq("verification_status", "verified")

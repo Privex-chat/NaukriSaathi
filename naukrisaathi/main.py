@@ -4,6 +4,7 @@ WhatsApp-native hyperlocal labour marketplace for India.
 """
 
 import os
+import hmac
 import json
 from pathlib import Path
 from contextlib import asynccontextmanager
@@ -11,7 +12,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import PlainTextResponse, JSONResponse
 from pydantic_settings import BaseSettings
 
-from utils.logger import get_logger, log_info, log_error
+from utils.logger import get_logger, log_info, log_warning, log_error
 from utils.phone import normalise_phone
 from utils.request_guard import (
     is_duplicate_message, get_phone_lock, is_rate_limited, consume_llm_budget,
@@ -41,6 +42,7 @@ class Settings(BaseSettings):
     evolution_api_url: str = ""
     evolution_api_key: str = ""
     evolution_instance: str = "naukrisaathi"
+    evolution_webhook_secret: str = ""
     meta_access_token: str = ""
     meta_phone_number_id: str = ""
     meta_verify_token: str = ""
@@ -123,6 +125,8 @@ async def lifespan(app: FastAPI):
         from integrations.evolution_client import init_evolution
         init_evolution(settings.evolution_api_url, settings.evolution_api_key,
                        settings.evolution_instance)
+        if settings.is_prod and not settings.evolution_webhook_secret:
+            log_warning(logger, "EVOLUTION_WEBHOOK_SECRET is empty — POST /webhook accepts unauthenticated requests")
     else:
         from integrations.meta_client import init_meta
         init_meta(settings.meta_access_token, settings.meta_phone_number_id,
@@ -260,6 +264,15 @@ async def _send_budget_notice(phone: str, lang: str | None = None) -> None:
 
 @app.post("/webhook")
 async def webhook_receive(request: Request):
+    if settings.whatsapp_mode == "evolution" and settings.evolution_webhook_secret:
+        provided = (
+            request.headers.get("x-webhook-secret", "")
+            or request.query_params.get("token", "")
+        )
+        if not provided or not hmac.compare_digest(provided, settings.evolution_webhook_secret):
+            log_warning(logger, "Rejected unauthorised /webhook request")
+            return JSONResponse({"status": "forbidden"}, status_code=403)
+
     try:
         body = await request.json()
     except Exception:
@@ -464,7 +477,8 @@ async def payment_callback_get(request: Request):
         return PlainTextResponse("Payment processed. You can close this page and check WhatsApp.")
     except Exception as e:
         log_error(logger, "Payment callback error", error=str(e))
-        return PlainTextResponse("Payment processing error. Please contact support.")
+        return PlainTextResponse("Payment processing error. Please contact support.",
+                                 status_code=500)
 
 
 @app.post("/payment-callback")
@@ -473,8 +487,12 @@ async def payment_callback_post(request: Request):
         body = await request.body()
         signature = request.headers.get("x-razorpay-signature", "")
 
+        if not signature:
+            log_error(logger, "Razorpay webhook missing signature header")
+            return JSONResponse({"status": "missing_signature"}, status_code=400)
+
         from integrations.razorpay_client import verify_webhook_signature
-        if signature and not verify_webhook_signature(body, signature):
+        if not verify_webhook_signature(body, signature):
             log_error(logger, "Invalid Razorpay webhook signature")
             return JSONResponse({"status": "invalid_signature"}, status_code=400)
 
